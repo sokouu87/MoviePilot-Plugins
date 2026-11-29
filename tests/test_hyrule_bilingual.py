@@ -9,13 +9,72 @@ module = types.ModuleType("hyrule_bilingual_test")
 module.__path__ = [str(Path(__file__).resolve().parents[1] / "plugins.v3" / "subtitlemanualupload")]
 sys.modules[module.__name__] = module
 from hyrule_bilingual_test.bilingual import combine
+from hyrule_bilingual_test import media
 from hyrule_bilingual_test.media import embedded_chinese
-from hyrule_bilingual_test.studio import Studio
-from hyrule_bilingual_test.subtitles import Cue, render
+from hyrule_bilingual_test.studio import EMPTY, Studio
+from hyrule_bilingual_test.subtitles import Cue, parse, render
 
 
 def cue(number, start, end, text):
     return Cue(number, start, end, text, text, False)
+
+
+def english_track(index, title, **flags):
+    return {"codec_type": "subtitle", "codec_name": "subrip", "index": index,
+            "tags": {"language": "eng", "title": title}, "disposition": flags}
+
+
+def test_rerun_prefers_sdh_that_covers_english_dialogue(tmp_path, monkeypatch):
+    movie = tmp_path / "Mixed Languages.mkv"
+    movie.touch()
+    partial = b"1\n00:00:01,000 --> 00:00:02,400\nWe are back.\n"
+    complete = partial + (b"\n2\n00:00:08,000 --> 00:00:09,600\n[sighs] You can stay.\n"
+                          b"\n3\n00:00:10,000 --> 00:00:11,000\n[wind blowing]\n")
+    movie.with_suffix(".eng.srt").write_bytes(partial)
+    streams = [english_track(2, "English", default=1), english_track(3, "English [SDH]"),
+               english_track(4, "English (foreign dialogue only)"),
+               english_track(5, "English", forced=1), english_track(6, "English Commentary")]
+    monkeypatch.setattr("hyrule_bilingual_test.studio.probe_streams", lambda _: streams)
+
+    def read_tracks(_, eligible, *, deadline):
+        assert [track["index"] for track in eligible] == [2, 3]
+        return [(eligible[0], parse(partial, ".srt")), (eligible[1], parse(complete, ".srt"))]
+
+    monkeypatch.setattr(media, "extract_english_tracks", read_tracks)
+
+    def translate(cues, *args, **kwargs):
+        assert [line.en for line in cues] == ["We are back.", "You can stay.", ""]
+        return ({line.id: {"type": "dialogue" if line.en else "sdh_drop",
+                           "zh": {1: "我们回来了", 2: "你可以留下", 3: ""}[line.id], "note": ""}
+                 for line in cues}, EMPTY, {})
+
+    monkeypatch.setattr("hyrule_bilingual_test.studio.translate", translate)
+    studio = Studio(tmp_path, {"model": "test", "effort": "low", "whisper": ""}, "local")
+    old = studio.submit(studio.register(movie), automatic=True)
+    original = movie.with_suffix(".zh-en.ai.srt")
+    original.write_bytes(partial)
+    with studio.db() as db:
+        db.execute("UPDATE job SET state='done' WHERE id=?", (old,))
+    new = studio.manage("restart", [old])["new_jobs"][0]
+    with studio.db() as db:
+        db.execute("UPDATE job SET state='running' WHERE id=?", (new,))
+        job = db.execute("SELECT * FROM job WHERE id=?", (new,)).fetchone()
+    state, _, report = studio.run_job(job)
+    assert state == "done" and report["source"] == "内封英文轨 #3（SDH）"
+    result = movie.with_suffix(f".r{new}.zh-en.ai.srt")
+    assert "00:00:08,000 --> 00:00:09,600\n你可以留下\nYou can stay." in result.read_text(encoding="utf-8-sig")
+    assert original.read_bytes() == partial
+
+
+def test_sdh_sound_cues_and_timing_jitter_do_not_outrank_plain_dialogue(tmp_path, monkeypatch):
+    movie = tmp_path / "movie.mkv"
+    plain = b"1\n00:00:01,000 --> 00:00:02,500\nYou can stay.\n"
+    sdh = (b"1\n00:00:01,100 --> 00:00:02,800\n[sighs] You can stay.\n\n"
+           b"2\n00:02:18,000 --> 00:02:22,600\n[wind blowing]\n")
+    movie.with_suffix(".eng.sdh.srt").write_bytes(sdh)
+    monkeypatch.setattr(media, "extract_track", lambda *args, **kwargs: parse(plain, ".srt"))
+    assert media.english_subtitles(movie, [english_track(2, "English")])[1] == "内封英文轨 #2"
+    assert media.english_subtitles(movie, [])[1].endswith(".eng.sdh.srt")
 
 
 def test_prefers_simplified_and_ignores_limited_tracks():

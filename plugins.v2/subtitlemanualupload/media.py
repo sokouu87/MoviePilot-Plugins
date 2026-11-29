@@ -1,4 +1,5 @@
 """读取本地媒体的字幕与英文音轨。STRM 只处理旁挂字幕。"""
+from bisect import bisect_right
 import json
 import re
 import subprocess
@@ -16,7 +17,13 @@ CHINESE_SCRIPTS = {
     "hans": re.compile(r"(?<![a-z0-9])(?:zh[-_]hans|chs|simplified)(?![a-z0-9])|简体|簡體|简中|簡中", re.I),
     "hant": re.compile(r"(?<![a-z0-9])(?:zh[-_]hant|cht|traditional)(?![a-z0-9])|繁体|繁體|繁中", re.I),
 }
-LIMITED = re.compile(r"forced|commentary|director.s comment|signs[\s&_-]*(?:and[\s_-]*)?songs|外语部分|导演评论|導演評論|强制|強制", re.I)
+LIMITED = re.compile(
+    r"forced|commentary|director.s comment|signs[\s&/_-]*(?:and[\s_-]*)?songs"
+    r"|(?:foreign(?:[ ._-]+(?:dialogue|languages?|parts?|audio)){0,2}|non[ ._-]*english(?:[ ._-]+dialogue)?)[ ._-]+only"
+    r"|外语部分|外語部分|导演评论|導演評論|强制|強制", re.I,
+)
+SDH = re.compile(r"(?<![a-z0-9])(?:sdh|cc|hi|hearing[ ._-]+impaired|closed[ ._-]+captions?)(?![a-z0-9])", re.I)
+ENGLISH_TITLE = re.compile(r"(?<![a-z0-9])(?:english|eng|en)(?![a-z0-9])", re.I)
 EPISODE = re.compile(r"(?i)(?<![a-z0-9])s(\d{1,3})[ ._-]*e(\d{1,4})")
 
 
@@ -58,7 +65,7 @@ def text_tracks(streams):
     return [
         track for track in streams if track.get("codec_type") == "subtitle" and track.get("codec_name") in TEXT_CODECS
         and not any((track.get("disposition") or {}).get(k) for k in ("forced", "comment", "hearing_impaired_only"))
-        and not LIMITED.search((track.get("tags") or {}).get("title", ""))
+        and not LIMITED.search((track.get("tags") or {}).get("title") or "")
     ]
 
 
@@ -71,6 +78,32 @@ def extract_track(video, track, *, timeout=300):
         return parse(result.stdout, ".srt")
     except ValueError:
         return []
+
+
+def extract_english_tracks(video, tracks, *, deadline):
+    if not tracks:
+        return
+    deadline = deadline if deadline is not None else monotonic() + 300
+    if len(tracks) > 1:
+        with tempfile.TemporaryDirectory() as directory:
+            args = ["ffmpeg", "-nostdin", "-v", "error", "-i", str(video)]
+            outputs = [Path(directory) / f"{track['index']}.srt" for track in tracks]
+            for track, output in zip(tracks, outputs):
+                args.extend(("-map", f"0:{track['index']}", "-f", "srt", str(output)))
+            result = subprocess.run(args, capture_output=True, timeout=max(0.1, deadline - monotonic()))
+            if not result.returncode:
+                for track, output in zip(tracks, outputs):
+                    try:
+                        if output.stat().st_size <= MAX_SUBTITLE:
+                            yield track, parse(output.read_bytes(), ".srt")
+                    except (OSError, ValueError):
+                        continue
+                return
+    for track in tracks:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            break
+        yield track, extract_track(video, track, timeout=remaining)
 
 
 def embedded_chinese(video, streams):
@@ -91,9 +124,31 @@ def embedded_chinese(video, streams):
     return None
 
 
+def dialogue_intervals(cues):
+    intervals = []
+    for cue in sorted(cues, key=lambda cue: cue.start):
+        if intervals and cue.start <= intervals[-1][1]:
+            intervals[-1] = (intervals[-1][0], max(intervals[-1][1], cue.end))
+        else:
+            intervals.append((cue.start, cue.end))
+    return intervals
+
+
+def additional_dialogue(cues, reference):
+    # 用轴的中点判断是否有新增对白，容许同句字幕有少量时间偏差。
+    starts = [start for start, _ in reference]
+    added = []
+    for cue in cues:
+        middle = (cue.start + cue.end) // 2
+        index = bisect_right(starts, middle + 300) - 1
+        if index < 0 or reference[index][1] + 300 < middle:
+            added.append(cue)
+    return sum(end - start for start, end in dialogue_intervals(added))
+
+
 def english_subtitles(video, streams, *, deadline=None):
     prefix = video.stem.casefold()
-    candidates = []
+    sidecars = []
     for file in video.parent.iterdir():
         name = file.stem.casefold()
         if not (name == prefix or name.startswith(prefix + ".")) or file.suffix.lower() not in TEXT_EXTS or file.is_symlink():
@@ -104,26 +159,44 @@ def english_subtitles(video, streams, *, deadline=None):
         parts = set(re.split(r"[._ -]", tags))
         if tags and not parts.intersection(ENGLISH | {"sdh", "cc"}):
             continue
-        candidates.append((0 if parts & ENGLISH else 1, file.suffix.lower() != ".srt", name, file))
-    for _, _, _, file in sorted(candidates):
-        if file.stat().st_size > MAX_SUBTITLE:
-            continue
+        sidecars.append((not parts.intersection(ENGLISH), file.suffix.lower() != ".srt", name, file, tags))
+    candidates = []
+    for inferred, _, _, file, tags in sorted(sidecars):
         try:
+            if file.stat().st_size > MAX_SUBTITLE:
+                continue
             rows = parse(file.read_bytes(), file.suffix)
-        except (UnicodeError, ValueError):
+        except (OSError, ValueError):
             continue
-        if english_text(rows) or (set(re.split(r"[._ -]", file.stem[len(video.stem):].lower())) & ENGLISH and
-                                  not re.search(r"[\u3400-\u9fff]", "".join(c.en for c in rows)[:6000])):
-            return rows, "英文外挂 · " + file.name
-    for track in sorted(text_tracks(streams), key=lambda s: (language(s) not in ENGLISH, not s.get("disposition", {}).get("default"))):
-        lang = language(track)
-        if lang not in ENGLISH | {"und", ""}:
+        if not any(cue.en and cue.end > cue.start for cue in rows):
             continue
-        timeout = 300 if deadline is None else max(0.1, deadline - monotonic())
-        rows = extract_track(video, track, timeout=timeout)
-        if rows and (lang in ENGLISH or english_text(rows)):
-            return rows, f"内封英文轨 #{track['index']}"
-    return None
+        if english_text(rows) or (not inferred and not re.search(r"[\u3400-\u9fff]", "".join(c.en for c in rows)[:6000])):
+            candidates.append((rows, "英文外挂 · " + file.name, bool(SDH.search(tags))))
+    tracks = [track for track in text_tracks(streams) if language(track) in ENGLISH | {"und"}]
+    tracks.sort(key=lambda track: (language(track) not in ENGLISH, not (track.get("disposition") or {}).get("default")))
+    unlabelled = []
+    try:
+        for track, rows in extract_english_tracks(video, tracks, deadline=deadline):
+            if not any(cue.en and cue.end > cue.start for cue in rows):
+                continue
+            title = (track.get("tags") or {}).get("title") or ""
+            sdh = bool((track.get("disposition") or {}).get("hearing_impaired") or SDH.search(title))
+            label = f"内封英文轨 #{track['index']}" + ("（SDH）" if sdh else "")
+            if language(track) in ENGLISH:
+                candidates.append((rows, label, sdh))
+            elif english_text(rows):
+                (candidates if ENGLISH_TITLE.search(title) else unlabelled).append((rows, label, sdh))
+    except (OSError, subprocess.TimeoutExpired):
+        if not candidates and not unlabelled:
+            raise
+
+    best, best_dialogue, best_intervals = None, [], []
+    for rows, label, _ in sorted(candidates or unlabelled, key=lambda candidate: candidate[2]):
+        dialogue = [cue for cue in rows if cue.en and cue.end > cue.start]
+        intervals = dialogue_intervals(dialogue)
+        if not best or additional_dialogue(dialogue, best_intervals) > additional_dialogue(best_dialogue, intervals):
+            best, best_dialogue, best_intervals = (rows, label), dialogue, intervals
+    return best
 
 
 def source_cues(video, model_path, progress, *, streams=None):
