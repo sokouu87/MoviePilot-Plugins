@@ -35,12 +35,13 @@ ANNOTATION = re.compile(r"\[([^\[\]]{1,240})\]|\(([^()]{1,240})\)")
 CAPTION_TEXT = re.compile(r'''[:!?♪♫“”"]|^['‘].+['’]$|\b(?:i|we|you|me|my|our|your|sign|reads|caption|text|subtitle|lyrics)\b|^(?:no|do not|keep|warning|caution|notice|please)\b''', re.I)
 SOUND_EVENT = re.compile(
     r"\b(?:music|theme|score|song|sfx|silence|applause|laughter|footsteps?|gunshots?|sirens?|"
-    r"vocali[sz]ations?|voices?|chatter(?:ing)?|breaths?|static|thunder|wind|"
+    r"vocali[sz]ations?|voices?|chatter(?:ing)?|breaths?|static|thunder|wind|ahem|"
     r"huff(?:s|ing)?|yelp(?:s|ing)?|meow(?:s|ing)?|growl(?:s|ing)?|cluck(?:s|ing)?|"
     r"crunch(?:es|ing)?|thudding|grunting|panting|groans?|snoring|scoffs?|sizzling|squelching|"
-    r"(?:bang|beep|buzz|chant|chuckl?e?|click|cough|crash|creak|cry|gasp|grunt|hiss|hum|knock|"
-    r"laugh|murmur|pant|ring|rumbl?e?|rustl?e?|scream|shriek|sigh|slam|sniff|sob|speak|splutter|"
-    r"thud|wail|weep|whimper|whirr?|whisper)(?:s|es|ing|ed)?|inaudible|indistinct)\b", re.I)
+    r"(?:bang|beep|bleep|blow|buzz|chant|cheer|chew|chuckl?e?|click|cough|crash|creak|cry|gasp|"
+    r"grunt|hiss|honk|hum|knock|laugh|moan|mumbl?e?|murmur|mutter|pant|ring|rumbl?e?|rustl?e?|"
+    r"scream|screech|shout|shriek|sigh|slam|sniff|sob|speak|splutter|squeak|stammer|thud|wail|"
+    r"weep|whimper|whirr?|whisper|whistl?e?|yawn|yell)(?:s|es|ing|ed)?|inaudible|indistinct)\b", re.I)
 KANA = re.compile(r"[\u3041-\u3096\u30a1-\u30fa\uff66-\uff9d]")
 JA_BRACKETS = re.compile(r"\[([^\[\]]+)\]|［([^［］]+)］|【([^【】]+)】|（([^（）]+)）|\(([^()]+)\)")
 JA_SOUND = re.compile(
@@ -122,15 +123,19 @@ def bracket_kind(body):
         return "unknown"
     stripped_music = body.strip("♪♫ ").strip()
     if (("♪" in body or "♫" in body) and stripped_music and len(stripped_music.split()) <= 2
-            and stripped_music.islower() and not LYRIC_CLAUSE.search(stripped_music)
+            and (stripped_music.islower() or stripped_music.isupper()) and not LYRIC_CLAUSE.search(stripped_music)
             and not re.search(r"[:!?\u201c\u201d\x22\x27\u2018\u2019]", stripped_music)):
+        return "unknown"
+    if CAPTION_TEXT.search(body):
+        return "text"
+    if SOUND_EVENT.search(body):
+        return "sound"
+    if body.isupper():
         return "unknown"
     words = body.split()
     title = len(words) > 1 and all(w[:1].isupper() or w in {"a", "an", "the", "at", "in", "of", "and", "to", "for"}
                                    for w in words)
-    if CAPTION_TEXT.search(body) or title or body.isupper():
-        return "text"
-    return "sound" if SOUND_EVENT.search(body) else "unknown"
+    return "text" if title else "unknown"
 
 
 def dialogue_text(raw):
