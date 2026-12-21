@@ -167,6 +167,45 @@ class Subtitles(unittest.TestCase):
         with self.assertRaises(ValueError):
             quality.response_text(response(events[:-1]), True)
 
+    def test_subscription_extracts_action_sources_and_find_in_page_urls(self):
+        spec = importlib.util.spec_from_file_location("hyrule_response_sources", PACKAGE / "subscription" / "quality.py")
+        quality = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(quality)
+        events = [
+            {"type": "response.output_item.done", "item": {
+                "type": "web_search_call", "status": "completed",
+                "action": {"type": "search", "sources": [{"type": "url", "url": "https://example.org/search-hit"}]},
+            }},
+            {"type": "response.output_item.done", "item": {
+                "type": "web_search_call", "status": "completed",
+                "action": {"type": "find_in_page", "url": "https://example.org/wiki"},
+            }},
+            {"type": "response.output_item.done", "item": {
+                "type": "message", "role": "assistant",
+                "content": [{"type": "output_text", "text": '{"context":"ok","terms":[]}', "annotations": []}],
+            }},
+            {"type": "response.completed", "response": {"status": "completed", "output": [], "usage": {"input_tokens": 10}}},
+        ]
+        response = types.SimpleNamespace(iter_lines=lambda: ("data: " + json.dumps(e) for e in events))
+        usage = {}
+        actual = quality.response_text(response, True, usage_out=usage)
+        self.assertEqual(actual["sources"], ["https://example.org/search-hit", "https://example.org/wiki"])
+        self.assertEqual(usage, {"input_tokens": 10})
+
+    def test_sdh_stray_punctuation_and_short_music_cues_become_uncertain(self):
+        cases = [
+            ("[taps ♪]", "", "[taps ♪]"),
+            ("[whistling]]", "", "[whistling]"),
+            ("[bleep].", "", "[bleep]"),
+            ("[♪ Happy Birthday to you ♪]", "[♪ Happy Birthday to you ♪]", ""),
+            ("[Sign: Keep Out]", "[Sign: Keep Out]", ""),
+            ("How do you know that's not fake monkey [bleep]?", "How do you know that's not fake monkey ?", ""),
+            ("...", "...", ""),
+        ]
+        for raw, exp_en, exp_unc in cases:
+            cue = parse(f"1\n00:00:01,000 --> 00:00:02,000\n{raw}\n".encode("utf-8"), ".srt")[0]
+            self.assertEqual((cue.en, cue.uncertain_text), (exp_en, exp_unc), raw)
+
 
 class TaskHistory(unittest.TestCase):
     def setUp(self):

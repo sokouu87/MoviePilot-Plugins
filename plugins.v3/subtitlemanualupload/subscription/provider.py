@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import httpx
-from quality import quality_request
+from quality import quality_request, tier_health
 
 
 API = 'https://api.openai.com/v1'
@@ -55,7 +55,7 @@ class ChatGPTPlan:
         self.lock = threading.Lock()
         self.model = None
 
-    def access_token(self) -> str:
+    def access_token(self, force_refresh: bool = False) -> str:
         with self.lock:
             try:
                 credentials = json.loads(self.credentials.read_text(encoding='utf-8'))
@@ -63,7 +63,7 @@ class ChatGPTPlan:
                     raise ValueError('scope')
             except (FileNotFoundError, KeyError, TypeError, ValueError, AttributeError) as error:
                 raise ProviderError(503, '请先完成 ChatGPT 套餐授权') from error
-            if credentials['expires_at'] > time.time() + 60:
+            if not force_refresh and credentials['expires_at'] > time.time() + 60:
                 return credentials['access_token']
 
             result = self.http.post(TOKEN_ENDPOINT, data={
@@ -178,7 +178,7 @@ def serve(directory: Path, port: int = 18743) -> None:
         def do_GET(self):
             if self.path == '/healthz':
                 self.send_json(200, {'status': 'ready' if plan.credentials.is_file() else 'awaiting_login',
-                                     'model': plan.model})
+                                     'model': plan.model, **tier_health()})
             elif self.path == '/v1/models':
                 if self.authorized():
                     self.send_json(200, {'object': 'list', 'data': [
@@ -199,7 +199,9 @@ def serve(directory: Path, port: int = 18743) -> None:
                     raise ProviderError(413, '字幕请求大小无效')
                 body = json.loads(self.rfile.read(size))
                 if self.path == '/v1/subtitle':
-                    result = quality_request(plan, body, API, check_upstream, ProviderError)
+                    self.connection.settimeout(500)
+                    force_tier = (self.headers.get('X-Force-Tier') or '').strip().lower()
+                    result = quality_request(plan, body, API, check_upstream, ProviderError, force_tier=force_tier)
                     return self.send_json(200, result)
                 if not isinstance(body, dict) or body.get('model') != ALIAS or not isinstance(body.get('messages'), list):
                     raise ProviderError(400, '字幕请求缺少有效的模型或消息')

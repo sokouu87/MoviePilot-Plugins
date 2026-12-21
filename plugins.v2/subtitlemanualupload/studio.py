@@ -14,16 +14,29 @@ from urllib.parse import quote
 import httpx
 from filelock import FileLock, Timeout
 
-from .bilingual import combine
-from .media import (CHINESE_LABEL, ENGLISH, VIDEO, embedded_chinese, english_subtitles, language,
+from .bilingual import chinese_only, combine, combine_japanese
+from .embedded_pair import existing_bilingual
+from .media import (CHINESE_LABEL, ENGLISH, VIDEO, audio_source, embedded_chinese, english_subtitles, japanese_source, japanese_subtitles, language,
                     metadata, probe_streams, source_cues, text_tracks)
+from .output_language import output_language
 from .subtitles import MAX_SUBTITLE, parse, render, save_json, upload_member, write_file
-from .translation import DEFAULT_BANNED, read_state, translate, validated_glossary
-from . import disc, task_history
+from .translation import DEFAULT_BANNED, read_state, source_checkpoint_score, translate, validated_glossary
+from . import disc, task_history, timing
 
-MODEL = "gpt-6.2-astra"
+MODEL = "gpt-6.2-sol"
 BRIDGE = "http://127.0.0.1:18743/v1"
 EMPTY = {"context": "", "terms": []}
+OUTPUT_LABELS = {"zh-en": "中英双语", "zh-ja": "中日双语", "zh-Hans": "简体中文"}
+
+UPSTREAM_LIMIT_ERR = re.compile(
+    r"HTTP\s*(?:429|502|503|504)|订阅未完成推理|连接 ChatGPT 字幕线路失败|请检查模型额度|rate[ _-]?limit|usage[ _-]?limit",
+    re.I,
+)
+
+
+
+def output_files(video, variant, layout):
+    return [video.with_name(f"{video.stem}{variant}.{layout}.ai.{ext}") for ext in ("ass", "srt")]
 
 
 class CancelledJob(Exception):
@@ -56,6 +69,10 @@ class Studio:
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS active_job ON job(target) WHERE state IN ('queued','running');
                 CREATE TABLE IF NOT EXISTS manuscript(target TEXT PRIMARY KEY REFERENCES target(id), extension TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS upload_receipt(
+                    target TEXT NOT NULL REFERENCES target(id), file TEXT NOT NULL, size INTEGER NOT NULL,
+                    mtime_ns INTEGER NOT NULL, timing TEXT NOT NULL, PRIMARY KEY(target,file)
+                );
             """)
             task_history.migrate(conn, self.root / "jobs")
 
@@ -87,7 +104,11 @@ class Studio:
                              (key, str(path), json.dumps(metadata(path))))
             else:
                 conn.execute("""INSERT INTO target(id,path,meta) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET listed=1,
-                    meta=json_set(CASE WHEN target.edited=0 THEN excluded.meta ELSE target.meta END, '$.added',
+                    meta=json_set(CASE WHEN target.edited<>0 THEN target.meta
+                    WHEN json_extract(target.meta,'$.original_language') IS NOT NULL
+                      AND json_extract(excluded.meta,'$.original_language') IS NULL
+                    THEN json_set(excluded.meta,'$.original_language',json_extract(target.meta,'$.original_language'))
+                    ELSE excluded.meta END, '$.added',
                     max(coalesce(json_extract(target.meta,'$.added'),''),coalesce(json_extract(excluded.meta,'$.added'),'')))""",
                     (key, str(path), json.dumps(meta, ensure_ascii=False)))
         return key
@@ -138,7 +159,8 @@ class Studio:
                 return active["id"]
             if automatic:
                 last = conn.execute("SELECT id,state FROM job WHERE target=? AND hidden=0 AND legacy_id IS NULL ORDER BY id DESC LIMIT 1", (key,)).fetchone()
-                if last and (last["state"] in ("failed", "cancelled") or all(video.with_name(f"{video.stem}.zh-en.ai.{ext}").is_file() for ext in ("ass","srt"))):
+                if last and (last["state"] in ("failed", "cancelled") or
+                             any(all(path.is_file() for path in output_files(video, "", layout)) for layout in OUTPUT_LABELS)):
                     return last["id"]
             if online is not None:
                 last = conn.execute("SELECT id FROM job WHERE target=? ORDER BY id DESC LIMIT 1", (key,)).fetchone()
@@ -167,26 +189,64 @@ class Studio:
         identity = meta["series_id"] or f"{title}|{meta['year']}"
         return self.root / "series" / digest(identity) / "glossary.json"
 
+    def job_glossary(self, meta, workspace):
+        path = self.glossary_path(meta)
+        snapshot = workspace / f"baseline-{path.parent.name}.json"
+        if snapshot.is_file():
+            return validated_glossary(read_state(snapshot, EMPTY))
+        baseline = validated_glossary(read_state(path, EMPTY))
+        save_json(snapshot, baseline)
+        return baseline
+
     def upload(self, key, filename, data, member, role):
         video, meta = self.target(key)
         ext, contents = upload_member(filename, data, member)
         if not ext:
             return {"members": contents}
-        rows = parse(contents, ext)
-        if role not in ("eng", "zh-Hans", "zh-Hant", "zh-en"):
+        rows = parse(contents, ext, source_language="ja" if role == "jpn" else "en")
+        if role not in ("eng", "jpn", "zh-Hans", "zh-Hant", "zh-en", "zh-ja"):
             raise ValueError("字幕语言无效")
         path = (video / f"{video.name}.{role}.manual{ext}" if meta.get("disc_folder")
                 else video.with_name(f"{video.stem}.{role}.manual{ext}"))
+        original = contents
+        mode = 0o600 | (video.stat().st_mode & 0o044)
+        is_disc = bool(meta.get("disc_folder") or disc.is_original(video))
+        shifted, timing_report = timing.check(video, rows, role, enabled=self.config.get("auto_sync", True),
+                                              is_disc=is_disc)
+        if timing_report["status"] == "corrected":
+            try:
+                contents = timing.retime_upload(original, ext, shifted)
+            except (ValueError, StopIteration):
+                timing_report = timing.result("format")
+            else:
+                backup = self.root / "original_uploads" / (hashlib.sha256(original).hexdigest() + ext)
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    write_file(backup, original)
+                except FileExistsError:
+                    if backup.is_symlink() or backup.read_bytes() != original:
+                        raise ValueError("无法安全保留上传原件")
+                timing_report["backup"] = backup.name
         # 英文稿有明确用途，下次翻译优先读取。人工成品永远单独保存。
         try:
-            write_file(path, contents, mode=0o600 | (video.stat().st_mode & 0o044))
+            write_file(path, contents, mode=mode)
         except FileExistsError:
             if path.is_symlink() or path.read_bytes() != contents:
                 raise ValueError(f"已有不同的同名字幕，已保留原文件：{path.name}")
-        if role == "eng" and not (meta.get("disc_folder") or disc.is_original(video)):
+        if role == "eng" and not is_disc:
             with self.db() as conn:
                 conn.execute("INSERT OR REPLACE INTO manuscript(target,extension) VALUES (?,?)", (key, ext))
-        return {"file": path.name, "cues": len(rows)}
+        stat = path.stat()
+        with self.db() as conn:
+            saved = conn.execute("""
+                INSERT INTO upload_receipt(target,file,size,mtime_ns,timing) VALUES (?,?,?,?,?)
+                ON CONFLICT(target,file) DO UPDATE SET size=excluded.size, mtime_ns=excluded.mtime_ns,
+                    timing=CASE WHEN upload_receipt.size=excluded.size AND upload_receipt.mtime_ns=excluded.mtime_ns
+                                THEN upload_receipt.timing ELSE excluded.timing END
+                RETURNING timing
+            """, (key, path.name, stat.st_size, stat.st_mtime_ns, json.dumps(timing_report, ensure_ascii=False))).fetchone()
+            timing_report = json.loads(saved["timing"])
+        return {"file": path.name, "cues": len(rows), "timing": timing_report}
 
     def manual_source(self, video, key):
         with self.db() as conn:
@@ -207,11 +267,14 @@ class Studio:
             return conn.execute("SELECT 1 FROM online_manuscript WHERE job=?", (number,)).fetchone() is not None
 
     def has_local_source(self, key):
-        video, _ = self.target(key)
+        video, meta = self.target(key)
         if self.manual_source(video, key) or english_subtitles(video, []):
             return True
         try:
-            tracks = text_tracks(probe_streams(video, timeout=8))
+            streams = probe_streams(video, timeout=8)
+            if output_language(video, meta, streams) == "zh-ja":
+                return True
+            tracks = text_tracks(streams)
             if any(language(track) in ENGLISH or CHINESE_LABEL.search(language(track))
                    or (language(track) in ("und", "unk", "mul")
                        and CHINESE_LABEL.search((track.get("tags") or {}).get("title") or ""))
@@ -229,18 +292,34 @@ class Studio:
         request = {"model": self.config["model"], "effort": self.config["effort"], "instructions": instruction,
                    "input": json.dumps(data, ensure_ascii=False, separators=(",", ":")), "schema": schema, "search": search}
         with httpx.Client(timeout=httpx.Timeout(510, connect=8), trust_env=False) as client:
-            try:
-                result = client.post(self.bridge + "/subtitle", headers={"Authorization": "Bearer " + self.key}, json=request)
-            except httpx.RequestError as exc:
-                raise ValueError("无法连接本机订阅服务，请检查服务运行状态") from exc
+            for delay in (2, 8, 0):
+                self.check_running()
+                try:
+                    result = client.post(self.bridge + "/subtitle", headers={"Authorization": "Bearer " + self.key}, json=request)
+                except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                    if not delay:
+                        raise ValueError("无法连接本机订阅服务，请检查服务运行状态") from exc
+                except httpx.RequestError as exc:
+                    raise ValueError("订阅请求中断，请检查本机订阅服务并续跑") from exc
+                else:
+                    if result.status_code not in (502, 503, 504):
+                        break
+                    try:
+                        message = result.json()["error"]["message"]
+                    except (ValueError, TypeError, KeyError):
+                        message = ""
+                    message = message if isinstance(message, str) else ""
+                    permanent = re.search(r"HTTP 4\d\d|请先完成.*授权|账户没有可用|额度已用尽|配额已耗尽|insufficient_quota|model_not_found", message)
+                    if not delay or permanent:
+                        break
+                self.stop.wait(delay)
         if result.status_code == 404:
             raise ValueError("订阅服务需升级至 2.0，旧服务只支持简单文本翻译")
         if result.status_code != 200:
             detail = {401: "请检查本地线路密钥或重新授权", 403: "订阅无权使用此模型", 429: "套餐已限流，请稍后重试",
                       413: "整集文本超过线路容量"}.get(result.status_code, "请检查订阅线路与模型支持")
-            if result.status_code == 502:
-                message = result.json().get("error", {}).get("message", "") if "json" in result.headers.get("content-type", "") else ""
-                if message.startswith(("ChatGPT ", "本次调研", "订阅未完成", "未收到")):
+            if result.status_code in (502, 503, 504):
+                if message.startswith(("ChatGPT ", "本次调研", "订阅未完成", "未收到", "请先完成 ChatGPT", "该 ChatGPT 账户")):
                     detail = message
             raise ValueError(f"{stage} HTTP {result.status_code} · {detail}")
         response = result.json()
@@ -260,10 +339,9 @@ class Studio:
         key = job["target"]
         video, meta = self.target(key)
         if disc.is_original(video) or meta.get("disc_folder"):
-            return "skipped", "原盘请使用手动字幕", {}
+            return "skipped", "原盘请使用手动字幕", {"timing": timing.result("disc")}
         number = job["id"]
         variant = f".r{number}" if job["rerun_of"] is not None else ""
-        out = [video.with_name(f"{video.stem}{variant}.zh-en.ai.{ext}") for ext in ("ass", "srt")]
         workspace = self.root / "jobs" / str(number)
         workspace.mkdir(parents=True, exist_ok=True)
         manifest = workspace / "export.json"
@@ -274,56 +352,115 @@ class Studio:
                 conn.execute("UPDATE job SET detail=? WHERE id=?", (message, number))
 
         if not manifest.is_file():
-            if any(p.exists() or p.is_symlink() for p in out):
+            if any(p.exists() or p.is_symlink() for layout in OUTPUT_LABELS for p in output_files(video, variant, layout)):
                 return "skipped", "已有同名 AI 字幕，可在查看数据中重新生成独立版本", {}
             progress("选择字幕原稿")
             with self.db() as conn:
                 online = conn.execute("SELECT source,contents FROM online_manuscript WHERE job=?", (number,)).fetchone()
-            if online:
-                english = parse(online["contents"], ".srt"), online["source"]
+            english = (parse(online["contents"], ".srt"), online["source"]) if online else self.manual_source(video, key)
+            try:
+                streams = probe_streams(video)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                if not english and output_language(video, meta, []) != "zh-ja" and not english_subtitles(video, []):
+                    raise
                 streams = []
-            else:
-                english = self.manual_source(video, key)
-                try:
-                    streams = probe_streams(video)
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    english = english or english_subtitles(video, [])
-                    if not english:
-                        raise
-                    streams = []
-            chinese = embedded_chinese(video, streams)
+            layout = output_language(video, meta, streams, english[1] if english else "")
+            if layout == "zh-en" and not english and job["origin"] == "入库触发":
+                native = existing_bilingual(video, streams)
+                if native:
+                    ass, srt, report = native
+                    if report["translation_mode"] == "embedded_pgs":
+                        return "skipped", f"片源已有可选的双语图形字幕 · {report['source']}", report
+                    progress("导出片源已有双语字幕")
+                    for ext, data in (("ass", ass), ("srt", srt)):
+                        write_file(workspace / ("result." + ext), data, replace=True)
+                    report.update(output_layout=layout, files=[p.name for p in output_files(video, variant, layout)], timing=timing.result("native"))
+                    save_json(manifest, {"report": report, "baseline": None, "glossary": None, "meta": meta})
+
+        if not manifest.is_file():
+            chinese = embedded_chinese(video, streams) if not online else None
             model = self.config["model"] + "/" + self.config["effort"]
             if chinese:
                 cues, script, source = chinese
-                english = english or english_subtitles(video, streams)
-                report = {"source": source, "cues": len(cues), "translation_mode": "embedded_chinese"}
-                if english:
+                report = {"source": source, "cues": len(cues), "translation_mode": "embedded_chinese",
+                          "timing": timing.result("native" if self.config.get("auto_sync", True) else "disabled")}
+                japanese = None
+                japanese_is_asr = False
+                if layout == "zh-en":
+                    english = english or english_subtitles(video, streams)
+                elif layout == "zh-ja":
+                    japanese = japanese_subtitles(video, streams)
+                    if not japanese and video.suffix.lower() != ".strm":
+                        fast_whisper = self.config.get("whisper") or self.config.get("whisper_translator")
+                        try:
+                            japanese = audio_source(video, streams, fast_whisper, progress,
+                                                    checkpoint=workspace / "japanese-source.json", japanese_only=True)
+                            japanese_is_asr = True
+                        except Exception:
+                            japanese = None
+                    if japanese:
+                        report["japanese_source"] = japanese[1]
+                if layout == "zh-en" and english:
                     report["english_source"] = english[1]
+                    english_cues, english_timing = timing.check(
+                        video, english[0], "eng", enabled=self.config.get("auto_sync", True),
+                        native=english[1].startswith("内封英文轨"), streams=streams)
+                    english = english_cues, english[1]
+                    report["english_timing"] = english_timing
                 with self.db() as conn:
                     conn.execute("UPDATE job SET report=? WHERE id=?", (json.dumps(report, ensure_ascii=False), number))
-                cues, items, stats = combine(cues, script, english[0] if english else [], meta, self.ask,
-                                             workspace / "english-checkpoint.json", model=model, progress=progress)
                 baseline = glossary = None
-                report.update(stats, cues=len(cues))
-                if stats["generated_english"]:
-                    report["model"] = self.config["model"]
+                if layout == "zh-Hans":
+                    cues, items = chinese_only(cues, script)
+                elif layout == "zh-ja":
+                    cues, items, stats = combine_japanese(
+                        cues, script, japanese[0] if japanese else [], meta, self.ask,
+                        workspace / "japanese-checkpoint.json", model=model, progress=progress,
+                        japanese_is_asr=japanese_is_asr)
+                    report.update(stats)
+                    if stats["generated_japanese"]:
+                        report["model"] = self.config["model"]
+                else:
+                    cues, items, stats = combine(cues, script, english[0] if english else [], meta, self.ask,
+                                                 workspace / "english-checkpoint.json", model=model, progress=progress)
+                    report.update(stats)
+                    if stats["generated_english"]:
+                        report["model"] = self.config["model"]
+                report["cues"] = len(cues)
             else:
-                cues, source = english or source_cues(video, self.config["whisper"], progress, streams=streams)
-                report = {"source": source, "model": self.config["model"], "cues": len(cues)}
+                baseline = self.job_glossary(meta, workspace)
+                banned = [w.strip() for w in re.split(r"[,，、\n]", self.config.get("banned", DEFAULT_BANNED)) if w.strip()]
+                checkpoint = workspace / "checkpoint.json"
+                if layout == "zh-ja":
+                    cues, source = japanese_source(video, streams, self.config.get("whisper_translator") or self.config.get("whisper"),
+                                                   progress, checkpoint=workspace / "japanese-source.json")
+                else:
+                    cues, source = english or source_cues(video, self.config.get("whisper"), progress, streams=streams,
+                                                          translator=self.config.get("whisper_translator"),
+                                                          checkpoint=workspace / "speech-source.json",
+                                                          checkpoint_score=source_checkpoint_score(checkpoint, meta, baseline, model=model, banned=banned))
+                    layout = output_language(video, meta, streams, source)
+                source_language = "ja" if layout == "zh-ja" else "en"
+                cues, timing_report = timing.check(
+                    video, cues, "jpn" if layout == "zh-ja" else "eng", enabled=self.config.get("auto_sync", True),
+                    native=source.startswith(("内封", "Whisper ")), streams=streams)
+                report = {"source": source, "model": self.config["model"], "cues": len(cues), "timing": timing_report,
+                          "output_layout": layout}
                 with self.db() as conn:
                     conn.execute("UPDATE job SET report=? WHERE id=?", (json.dumps(report, ensure_ascii=False), number))
-                baseline = validated_glossary(read_state(self.glossary_path(meta), EMPTY))
-                banned = [w.strip() for w in re.split(r"[,，、\n]", self.config.get("banned", DEFAULT_BANNED)) if w.strip()]
-                items, glossary, checks = translate(cues, meta, baseline, self.ask, workspace / "checkpoint.json",
-                                                    model=model, banned=banned, progress=progress)
+                items, glossary, checks = translate(cues, meta, baseline, self.ask, checkpoint,
+                                                    model=model, banned=banned, progress=progress, source_language=source_language)
                 report.update(checks)
-            progress("校验双语字幕并写入")
-            for ext, data in zip(("ass", "srt"), render(cues, items)):
+            progress(f"校验{OUTPUT_LABELS[layout]}字幕并写入")
+            for ext, data in zip(("ass", "srt"), render(cues, items, show_original=layout != "zh-Hans",
+                                                        source_language="ja" if layout == "zh-ja" else None)):
                 write_file(workspace / ("result." + ext), data, replace=True)
-            report["files"] = [p.name for p in out]
+            report.update(output_layout=layout, files=[p.name for p in output_files(video, variant, layout)])
             save_json(manifest, {"report": report, "baseline": baseline, "glossary": glossary, "meta": meta})
 
         bundle = read_state(manifest, {})
+        layout = bundle["report"].get("output_layout", "zh-en")
+        out = output_files(video, variant, layout)
         if not job["publishing"]:
             self.check_running()
         with self.db() as conn:
@@ -338,7 +475,8 @@ class Studio:
                     raise ValueError("目标同名文件已变化，保留已有文件，请核对后重试")
         if bundle["glossary"] is not None:
             self.set_glossary(bundle["meta"], bundle["glossary"], baseline=bundle["baseline"])
-        return "done", "已生成双语 ASS 和 SRT", bundle["report"]
+        detail = "已导出内封双语 ASS 和 SRT" if bundle["report"].get("translation_mode") == "embedded_bilingual" else f"已生成{OUTPUT_LABELS[layout]} ASS 和 SRT"
+        return "done", detail, bundle["report"]
 
     def set_glossary(self, meta, value, baseline=None):
         path = self.glossary_path(meta)
@@ -386,6 +524,8 @@ class Studio:
                 conn.execute("UPDATE job SET state='cancelled',finished=CURRENT_TIMESTAMP,detail='已取消',cancel_requested=0 WHERE state='running' AND cancel_requested=1 AND publishing=0")
                 # 发布可能恰好在两份字幕之间中断，恢复时须继续发布，期间保持不可取消。
                 conn.execute("UPDATE job SET state='queued',cancel_requested=0 WHERE state='running'")
+            consec_upstream_errors = 0
+            cooldown_level = 0
             while not self.stop.is_set():
                 with self.db() as conn:
                     conn.execute("BEGIN IMMEDIATE")
@@ -397,6 +537,7 @@ class Studio:
                     self.wake.clear()
                     continue
                 self.current_job = job["id"]
+                cooldown_wait = 0
                 try:
                     state, detail, report = self.run_job(job)
                 except CancelledJob:
@@ -405,16 +546,32 @@ class Studio:
                     state, detail, report = "queued", "等待继续", None
                 except Exception as exc:
                     state, detail, report = "failed", str(exc)[:500], None
+                if state in ("done", "skipped"):
+                    consec_upstream_errors = 0
+                    cooldown_level = 0
+                elif state == "failed" and UPSTREAM_LIMIT_ERR.search(detail or ""):
+                    consec_upstream_errors += 1
+                    if consec_upstream_errors >= 3:
+                        cooldown_wait = min(3600, 900 * (2 ** cooldown_level))
+                        cooldown_level = min(cooldown_level + 1, 2)
+                        consec_upstream_errors = 2
+                        state = "queued"
+                        detail = f"上游连续 502/429，队列自动冷却 {cooldown_wait // 60} 分钟后重试（{detail[:120]}）"
+                elif state == "failed":
+                    consec_upstream_errors = 0
                 with self.db() as conn:
                     conn.execute("BEGIN IMMEDIATE")
                     flags = conn.execute("SELECT cancel_requested,publishing FROM job WHERE id=?", (job["id"],)).fetchone()
                     if flags[0] and not flags[1]:
                         state, detail, report = "cancelled", "已取消翻译", None
+                        cooldown_wait = 0
                     conn.execute("""UPDATE job SET state=?,detail=?,report=COALESCE(?,report),
                                     finished=CASE WHEN ?='queued' THEN '' ELSE CURRENT_TIMESTAMP END,
                                     cancel_requested=0,publishing=CASE WHEN ?='queued' THEN publishing ELSE 0 END WHERE id=?""",
                                  (state, detail, json.dumps(report, ensure_ascii=False) if report is not None else None, state, state, job["id"]))
                 self.current_job = None
+                if cooldown_wait > 0:
+                    self.stop.wait(cooldown_wait)
         finally:
             lock.release()
 

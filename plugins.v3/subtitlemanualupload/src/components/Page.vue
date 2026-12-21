@@ -163,11 +163,18 @@ function refresh() {
   })
 }
 
-function loadHistory(row, at = 0) {
-  return act(async () => {
-    const result = await call('get', `task_page?target=${encodeURIComponent(row.target)}&offset=${at}`)
-    history.value = { row, at, ...result }
-  })
+async function loadHistory(row, at = 0) {
+  const request = { row, at, jobs: [], loading: true }
+  history.value = request
+  const current = history.value
+  const [jobs, files] = await Promise.allSettled([
+    row.target ? call('get', `task_page?target=${encodeURIComponent(row.target)}&offset=${at}`) : { jobs: [], more: false },
+    call('get', 'subtitle_files?id=' + encodeURIComponent(row.id)),
+  ])
+  if (history.value !== current) return
+  history.value = { ...request, loading: false,
+    ...(jobs.status === 'fulfilled' ? jobs.value : { jobError: errorText(jobs.reason) }),
+    sidecars: files.status === 'fulfilled' ? files.value : { available: false, reason: errorText(files.reason) } }
 }
 
 function aiLabel(row) {
@@ -188,7 +195,8 @@ function badges(row) {
   if (!scripts.length && (row.chinese.includes('embedded') || /内封|内嵌/.test(source)))
     result.push(['视频内嵌字幕', 'info'])
   if (row.chinese.includes('external')) result.push(['外挂中文', 'success'])
-  if (job?.state === 'done' && (files.some(f => f.endsWith('.zh-en.ai.ass')) && files.some(f => f.endsWith('.zh-en.ai.srt'))
+  if (job?.state === 'done' && job.report?.output_layout) result.push([job.detail, 'success'])
+  else if (job?.state === 'done' && (files.some(f => f.endsWith('.zh-en.ai.ass')) && files.some(f => f.endsWith('.zh-en.ai.srt'))
       || /生成双语 ASS 和 SRT/.test(job.detail))) result.push(['已生成双语 ASS 和 SRT', 'success'])
   if (job?.state === 'failed' && /缺少英文字幕|无英文字幕|没有英文字幕|未提取到可用外挂/.test(job.detail))
     result.push(['缺少英文字幕', 'warning'])
@@ -274,7 +282,7 @@ onBeforeUnmount(() => { ++requestNumber; clearInterval(timer); clearTimeout(debo
           <label v-if="!compact" class="pick"><input v-if="row.task" v-model="selected" type="checkbox" :value="row.task.id" :aria-label="'选择任务 ' + row.title"></label>
           <div class="body">
             <div class="title">
-              <strong :title="compact ? row.title || row.file : undefined">{{ row.title || row.file }}</strong>
+              <button type="button" class="media-link" :title="row.title || row.file" @click="loadHistory(row)">{{ row.title || row.file }}</button>
               <VChip v-if="row.task" class="row-state" size="x-small" variant="tonal" :color="filters[row.task.state]?.[1]">
                 {{ row.task.cancelling ? '取消中' : filters[row.task.state]?.[0] }}
               </VChip>
@@ -296,6 +304,7 @@ onBeforeUnmount(() => { ++requestNumber; clearInterval(timer); clearTimeout(debo
             <details v-if="row.task">
               <summary>任务 #{{ row.task.id }} · 字幕与审校记录</summary>
               <p v-if="row.task.report.source">{{ row.task.report.source }}</p>
+              <p v-if="row.task.report.timing">时间轴 · {{ row.task.report.timing.reason }}</p>
               <p v-if="row.task.report.translation_mode === 'embedded_chinese'">
                 英文复用 {{ row.task.report.existing_english || 0 }} 条 · AI 补齐 {{ row.task.report.generated_english || 0 }} 条
               </p>
@@ -359,11 +368,31 @@ onBeforeUnmount(() => { ++requestNumber; clearInterval(timer); clearTimeout(debo
         </VCardActions>
       </VCard>
     </VDialog>
-    <VDialog :model-value="Boolean(history)" max-width="640" aria-labelledby="hyrule-history" @update:model-value="open => { if (!open) history = null }">
+    <VDialog :model-value="Boolean(history)" max-width="640" scrollable aria-labelledby="hyrule-history" @update:model-value="open => { if (!open) history = null }">
       <VCard v-if="history">
-        <VCardTitle id="hyrule-history">{{ history.row.title }} · 历史任务</VCardTitle>
-        <VCardText>
-          <p v-for="job in history.jobs" :key="job.id">#{{ job.id }} · {{ filters[job.state]?.[0] }} · {{ job.detail }}</p>
+        <VCardTitle id="hyrule-history">字幕详情</VCardTitle>
+        <VCardText class="subtitle-details">
+          <h3>{{ history.row.title || history.row.file }}</h3>
+          <p>{{ history.row.path || history.row.display }}</p>
+          <p v-if="history.row.reason">{{ history.row.reason }}</p>
+          <p v-if="history.loading" role="status">正在读取字幕文件与处理记录…</p>
+          <template v-else>
+            <h4>当前外挂文件</h4>
+            <p v-if="!history.sidecars?.available">{{ history.sidecars?.reason }}</p>
+            <p v-else-if="!history.sidecars.files.length">未发现与此片源同名的外挂字幕</p>
+            <div v-for="file in history.sidecars?.files" :key="file.name"><p>{{ file.name }}</p><p v-if="file.timing">上传时 · {{ file.timing.reason }}</p></div>
+            <h4>字幕处理记录</h4>
+            <p v-if="history.jobError" role="alert">{{ history.jobError }}</p>
+            <p v-else-if="!history.jobs.length">暂无处理记录</p>
+            <div v-for="job in history.jobs" :key="job.id" class="history-job">
+              <strong>{{ filters[job.state]?.[0] || job.state }} · #{{ job.id }}</strong>
+              <p>{{ job.origin }}<template v-if="job.created"> · {{ when(job.created, true) }}</template></p>
+              <p v-if="job.detail">{{ job.detail }}</p>
+              <p v-if="job.report?.source">字幕来源 · {{ job.report.source }}</p>
+              <p v-if="job.report?.timing">时间轴 · {{ job.report.timing.reason }}</p>
+              <p v-for="file in job.report?.files" :key="file">{{ file }}</p>
+            </div>
+          </template>
         </VCardText>
         <VCardActions><VSpacer />
           <VBtn v-if="history.at" @click="loadHistory(history.row, history.at - 100)">上一页</VBtn>
@@ -450,7 +479,11 @@ onBeforeUnmount(() => { ++requestNumber; clearInterval(timer); clearTimeout(debo
 .pick { display: grid; place-items: center; min-height: 34px; }
 .pick input { width: 17px; height: 17px; accent-color: rgb(var(--v-theme-primary, 128, 78, 238)); }
 .body { min-width: 0; overflow-wrap: anywhere; }
-.title strong { font-size: 16px; }
+.media-link { font: inherit; font-size: 16px; font-weight: 650; color: inherit; text-align: start; min-width: 0; padding: 4px 0; overflow-wrap: anywhere; }
+.media-link:focus-visible { outline: 2px solid currentColor; }
+.subtitle-details { overflow-wrap: anywhere; }
+.subtitle-details h4 { margin: 1rem 0 .3rem; }
+.history-job { padding-block: .5rem; }
 .badges, .path, .meta, .detail, .body details { margin-top: 5px; }
 .path, .meta, .detail, .body details { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .body summary { cursor: pointer; }
@@ -494,7 +527,7 @@ onBeforeUnmount(() => { ++requestNumber; clearInterval(timer); clearTimeout(debo
 }
 .compact .task + .task { border-top: 1px solid var(--line); }
 .compact .title, .compact .actions { flex-wrap: nowrap; gap: 4px; }
-.compact .title strong { font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.compact .media-link { font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .compact .row-state { flex: none; }
 .compact .task .actions { grid-column: auto; justify-content: flex-end; }
 .compact .quick-action { min-width: 29px; min-height: 30px; padding-inline: 5px; font-size: 11px; }

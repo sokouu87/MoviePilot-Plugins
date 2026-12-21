@@ -242,6 +242,53 @@ def page(conn, snapshot, query, state, order, offset, kind="all"):
             "more": offset + PAGE_SIZE < len(found), "scanned": snapshot.get("created")}
 
 
+def subtitle_files(studio, snapshot, key):
+    """只读检查点开的片源目录，同目录多集、多版本按最长影片名归属。"""
+    row = snapshot.get("catalog", {}).get(key)
+    with studio.db() as conn:
+        if row is None:
+            saved = conn.execute("SELECT path,meta FROM target WHERE id=?", (key,)).fetchone()
+            if not saved:
+                return {"available": False, "files": [], "reason": "片库暂时找不到这个片源"}
+            meta = json.loads(saved["meta"])
+            row = {"path": saved["path"], "root": meta.get("library_root"), "folder": meta.get("disc_folder")}
+        if not row.get("path") or row.get("root") and not mounted(row["path"], row["root"]):
+            return {"available": False, "files": [], "reason": "片源目录未挂载或已移动"}
+        video = Path(row["path"])
+        if row.get("folder") and row.get("primary") and disc.parent(row["primary"]) == video:
+            primary = Path(row["primary"])
+            if mounted(primary, video) and primary.is_file():
+                video = primary
+        try:
+            folder = row.get("folder") and video == Path(row["path"])
+            if not (video.is_dir() if folder else video.is_file()):
+                return {"available": False, "files": [], "reason": "片源文件已移动或离线"}
+            directory = video if folder else video.parent
+            with os.scandir(directory) as entries:
+                names = [entry.name for entry in entries if entry.is_file(follow_symlinks=False)]
+            stem = os.path.normcase(video.name if folder else video.stem)
+            siblings = {os.path.normcase(Path(n).stem) for n in names if Path(n).suffix.lower() in VIDEO}
+            longer = tuple(s + "." for s in siblings if s.startswith(stem + "."))
+            receipts = {r["file"]: r for r in conn.execute("SELECT * FROM upload_receipt WHERE target=?",
+                                                           (key_for(str(video)),))}
+            files = []
+            for name in sorted(names, key=str.casefold):
+                normalized = os.path.normcase(name)
+                if (not normalized.startswith(stem + ".") or normalized.startswith(longer)
+                        or Path(name).suffix.lower() not in {".srt", ".ass", ".ssa", ".vtt", ".sup", ".sub", ".idx"}):
+                    continue
+                item = {"name": name}
+                receipt = receipts.get(name)
+                if receipt:
+                    stat = (directory / name).stat()
+                    if (stat.st_size, stat.st_mtime_ns) == (receipt["size"], receipt["mtime_ns"]):
+                        item["timing"] = json.loads(receipt["timing"])
+                files.append(item)
+            return {"available": True, "files": files}
+        except OSError:
+            return {"available": False, "files": [], "reason": "暂时无法读取片源目录"}
+
+
 def prepare(studio, snapshot, key, include_emby=False):
     with studio.db() as conn:
         row = merge(conn, snapshot).get(key)

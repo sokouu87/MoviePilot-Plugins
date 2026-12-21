@@ -97,6 +97,8 @@ def track_language(track, video):
         title += " " + sidecar_tag(track.get("Path"), video)
     limited = bool(track.get("IsForced") or LIMITED.search(title) or RESTRICTED.search(title))
     labels = language + " " + title
+    if re.search(r"zh[-_]ja|中日双语|中日雙語|日中双语|日中雙語", labels, re.I):
+        return "zh-ja", limited
     if BILINGUAL.search(labels) or (ZH.search(labels) and EN.search(labels)):
         return "bilingual", limited
     if ZH.search(language) or (language in UNKNOWN and ZH.search(title)):
@@ -119,7 +121,7 @@ def unindexed_sidecar(video, indexed, directories):
         if file.name in indexed or (file.stem.casefold() != prefix and not file.stem.casefold().startswith(prefix + ".")):
             continue
         language, limited = track_language({"Title": sidecar_tag(file, path)}, video)
-        if not limited and language in ("zh", "bilingual", "unknown"):
+        if not limited and language in ("zh", "bilingual", "zh-ja", "unknown"):
             try:
                 if file.is_file() and file.stat().st_size:
                     return True
@@ -142,11 +144,11 @@ def classify(streams, video, local_paths, directories):
             external.add(basename(track["Path"]))
         language, limited = track_language(track, video)
         if limited:
-            forced_chinese |= language in ("zh", "bilingual")
+            forced_chinese |= language in ("zh", "bilingual", "zh-ja")
             continue
-        if language in ("zh", "bilingual"):
+        if language in ("zh", "bilingual", "zh-ja"):
             chinese.add("external" if track.get("IsExternal") else "embedded")
-            bilingual |= language == "bilingual"
+            bilingual |= language in ("bilingual", "zh-ja")
             if not track.get("IsExternal"):
                 tags = " ".join(str(track.get(key) or "") for key in ("Language", "Title", "DisplayTitle"))
                 script = chinese_script(tags)

@@ -6,7 +6,7 @@ const emit = defineEmits(['close', 'changed'])
 const target = ref(null), busy = ref(false), message = ref(''), error = ref('')
 const file = ref(null), member = ref(''), members = ref([]), role = ref('zh-Hans')
 const fileInput = ref(null), glossary = ref(null), metadata = ref(null)
-const roles = { 'zh-Hans': '简中成品', 'zh-Hant': '繁中成品', 'zh-en': '中英成品', eng: '英文原稿，供 AI 翻译' }
+const roles = { 'zh-Hans': '简中成品', 'zh-Hant': '繁中成品', 'zh-en': '中英成品', 'zh-ja': '中日成品', eng: '英文原稿，供 AI 翻译', jpn: '日文原稿，供 AI 翻译' }
 
 async function act(fn) {
   if (busy.value) return
@@ -43,7 +43,7 @@ function upload() {
       members.value = res.members
       message.value = '请选择和当前片源对应的字幕'
     } else {
-      message.value = `已上传 ${res.file}（${res.cues} 轴）`
+      message.value = [`已上传 ${res.file}（${res.cues} 条字幕）`, res.timing?.reason].filter(Boolean).join(' · ')
       file.value = null
       members.value = []
       member.value = ''

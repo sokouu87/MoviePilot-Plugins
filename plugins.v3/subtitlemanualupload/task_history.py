@@ -81,6 +81,12 @@ def import_finished(conn, records):
 
 def describe(row):
     body = {k: row[k] for k in ("id", "target", "state", "detail", "created", "finished", "origin", "path")}
+    meta = json.loads(row["meta"] or "{}")
+    episode = meta.get("episode")
+    label = [meta.get("title"), meta.get("year")]
+    if isinstance(episode, int):
+        label.append(f"S{meta.get('season') or 0:02}E{episode:02}")
+    body["title"] = " ".join(str(v) for v in label if v) or Path(row["path"]).name
     report = json.loads(row["report"])
     report.setdefault("source", "自动选择")
     body.update(file=Path(row["path"]).name, legacy=row["legacy_id"] is not None, cancelling=bool(row["cancel_requested"]),
@@ -90,7 +96,7 @@ def describe(row):
 
 def by_target(conn):
     records = {}
-    rows = conn.execute("""SELECT j.*,t.path FROM job j JOIN target t ON t.id=j.target WHERE j.hidden=0
+    rows = conn.execute("""SELECT j.*,t.path,t.meta FROM job j JOIN target t ON t.id=j.target WHERE j.hidden=0
                          ORDER BY j.state IN ('queued','running') DESC,j.created DESC,j.id DESC""")
     for row in rows:
         job, count = records.get(row["target"], (None, 0))
@@ -98,12 +104,18 @@ def by_target(conn):
     return records
 
 
-def page(conn, state="all", order="desc", offset=0, limit=100, native_only=False, target=""):
+def page(conn, state="all", order="desc", offset=0, limit=100, native_only=False, target="", scope="all"):
     if state not in ENDED | {"all", "running", "queued"} or order not in ("asc", "desc"):
         raise ValueError("筛选或排序无效")
     if not conn.in_transaction:
         conn.execute("BEGIN")
     cond, params = ["j.hidden=0"], []
+    if scope == "transfer":
+        cond.append("j.origin='入库触发'")
+    elif scope == "manual":
+        cond.append("j.origin IN ('手动提交','重新生成','Emby 英文字幕')")
+    elif scope != "all":
+        raise ValueError("任务来源无效")
     if native_only:
         cond.append("j.legacy_id IS NULL")
     if target:
@@ -115,7 +127,7 @@ def page(conn, state="all", order="desc", offset=0, limit=100, native_only=False
         cond.append("j.state=?")
         params.append(state)
     sort = "ASC" if order == "asc" else "DESC"
-    query = ("SELECT j.*,t.path FROM job j JOIN target t ON t.id=j.target WHERE " + " AND ".join(cond) +
+    query = ("SELECT j.*,t.path,t.meta FROM job j JOIN target t ON t.id=j.target WHERE " + " AND ".join(cond) +
              f" ORDER BY j.created {sort},j.id {sort} LIMIT ? OFFSET ?")
     limit = min(max(1, limit), 200)
     rows = conn.execute(query, (*params, limit + 1, min(max(0, offset), 2**63 - 1))).fetchall()

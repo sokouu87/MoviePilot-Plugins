@@ -26,7 +26,7 @@ from .subtitles import save_json
 from .translation import DEFAULT_BANNED, read_state
 from . import disc, inventory, library, task_history
 
-DEFAULT = {"enabled": False, "auto_translate": True, "show_sidebar_nav": True, "model": MODEL, "effort": "high",
+DEFAULT = {"enabled": False, "auto_translate": True, "auto_sync": True, "show_sidebar_nav": True, "model": MODEL, "effort": "medium",
            "whisper": "", "bridge_key": "", "banned": DEFAULT_BANNED, "manual_dirs": "", "emby_directory_map": ""}
 MAX_UPLOAD = 24 * 1024 * 1024
 
@@ -46,9 +46,9 @@ def series_identity(info):
 
 class SubtitleManualUpload(_PluginBase):
     plugin_name = "海拉鲁 AI 字幕"
-    plugin_desc = "用 ChatGPT 订阅精翻并审校双语字幕，支持通过 Emby 查找英文原稿。"
+    plugin_desc = "按影片原声生成中英、中日双语或简体中文字幕，支持通过 Emby 查找英文原稿。"
     plugin_icon = "https://raw.githubusercontent.com/sokouu87/moviepilot-plugins/main/icons/hyrule-subtitle-master.png"
-    plugin_version = "2.6.1"
+    plugin_version = "2.8.4"
     plugin_author = "sokouu87"
     author_url = "https://github.com/sokouu87"
     plugin_config_prefix = "subtitlemanualupload_"
@@ -108,6 +108,11 @@ class SubtitleManualUpload(_PluginBase):
             candidates = sorted(cache.glob("models--*/snapshots/*/model.bin"), key=lambda p: ("large-v3" not in str(p), str(p)))
             if candidates:
                 current["whisper"] = str(candidates[0].parent)
+            for cache in (cache, self.get_data_path("AutoSubv2") / "faster-whisper-models" / "cache"):
+                translators = sorted(cache.glob("models--Systran--faster-whisper-large-v3/snapshots/*/model.bin"))
+                if translators:
+                    current["whisper_translator"] = str(translators[0].parent)
+                    break
         self._studio = Studio(self.get_data_path(), current, key)
         self._inventory_snapshot = read_state(self._studio.root / "subtitle_inventory.json", {})
         self._studio.start()
@@ -259,6 +264,9 @@ class SubtitleManualUpload(_PluginBase):
             m = metadata(path, title=field(info, "title") or field(meta, "name"), year=field(info, "year"),
                          season=field(meta, "begin_season") if len(files) == 1 else None,
                          episode=field(meta, "begin_episode") if len(files) == 1 else None, series_id=series_identity(info))
+            original_language = field(info, "original_language")
+            if isinstance(original_language, str) and original_language.strip():
+                m["original_language"] = original_language.strip()
             key = studio.register(path, {**m, "added": added})
             if key and self._auto_search_on_transfer and not disc.is_original(path) and not path.is_dir():
                 studio.submit(key, automatic=True)
@@ -269,6 +277,7 @@ class SubtitleManualUpload(_PluginBase):
                   ("/translate", self.submit, "POST"), ("/retry", self.retry, "POST"), ("/upload", self.upload, "POST"),
                   ("/glossary", self.glossary, "GET"), ("/glossary", self.save_glossary, "POST"),
                   ("/metadata", self.save_metadata, "POST"), ("/task_page", self.task_page, "GET"),
+                  ("/subtitle_files", self.subtitle_files, "GET"),
                   ("/task_actions", self.task_actions, "POST"),
                   ("/subtitle_inventory", self.subtitle_inventory, "GET"),
                   ("/inventory_scan", self.inventory_scan, "POST"),
@@ -299,10 +308,10 @@ class SubtitleManualUpload(_PluginBase):
         studio = self._active()
         return {"jobs": studio.history(), "configured": bool(studio.key), "model": studio.config["model"], "effort": studio.config["effort"]}
 
-    def task_page(self, state: str = "all", order: str = "desc", offset: int = 0, target: str = ""):
+    def task_page(self, state: str = "all", order: str = "desc", offset: int = 0, target: str = "", scope: str = "all"):
         studio = self._active()
         with studio.db() as conn:
-            result = self._check(lambda: task_history.page(conn, state, order, offset, target=target[:64]))
+            result = self._check(lambda: task_history.page(conn, state, order, offset, target=target[:64], scope=scope))
         return {**result, "auto": self._auto_search_on_transfer, "model": studio.config["model"],
                 "effort": studio.config["effort"], "history_error": self._history_error}
 
@@ -363,6 +372,11 @@ class SubtitleManualUpload(_PluginBase):
         return {**result, "scanning": self._inventory_lock.locked(), "progress": self._inventory_progress,
                 "error": self._inventory_error, "history_error": self._history_error, "configured": bool(studio.key),
                 "model": studio.config["model"], "effort": studio.config["effort"]}
+
+    def subtitle_files(self, id: str):
+        studio = self._active()
+        snap = self._inventory_snapshot if self._inventory_snapshot.get("mapping") == studio.config["emby_directory_map"] else {}
+        return library.subtitle_files(studio, snap, id)
 
     def library_target(self, body: dict):
         return self._prepare_library_target(str(body.get("id") or "")[:64])

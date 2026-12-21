@@ -18,12 +18,12 @@ const _sfc_main = {
 
 const props=__props;
 const emit=__emit;
-const models=['gpt-6.2-astra', 'gpt-6.2-sol'];
+const models=['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra'];
 const data=ref({});
 watch(()=>props.initialConfig, (value)=>{
   const v=value || {};
   data.value={...v, enabled:v.enabled ?? false, auto_translate:v.auto_translate ?? v.auto_search_on_transfer ?? true,
-    show_sidebar_nav:v.show_sidebar_nav ?? true, model:v.model || 'gpt-6.2-astra', effort:v.effort || 'high',
+    auto_sync:v.auto_sync ?? true, show_sidebar_nav:v.show_sidebar_nav ?? true, model:v.model || 'gpt-6.2-sol', effort:v.effort || 'medium',
     bridge_key:v.bridge_key || '', whisper:v.whisper || '', banned:v.banned ?? '破防、内卷、绝绝子、老铁、诸葛亮、塞翁失马、三顾茅庐',
     manual_dirs:v.manual_dirs ?? (v.manual_strm_enabled ? [].concat(v.manual_strm_paths || []).join('\n') : ''),
     emby_directory_map:v.emby_directory_map || ''};
@@ -34,9 +34,9 @@ return (_ctx, _cache) => {
 
   return (_openBlock(), _createElementBlock("form", {
     class: "options",
-    onSubmit: _cache[11] || (_cache[11] = _withModifiers($event => (emit('save', {...data.value, auto_search_on_transfer: data.value.auto_translate})), ["prevent"]))
+    onSubmit: _cache[12] || (_cache[12] = _withModifiers($event => (emit('save', {...data.value, auto_search_on_transfer: data.value.auto_translate})), ["prevent"]))
   }, [
-    _cache[25] || (_cache[25] = _createElementVNode("h3", null, "海拉鲁 AI 字幕设置", -1)),
+    _cache[27] || (_cache[27] = _createElementVNode("h3", null, "海拉鲁 AI 字幕设置", -1)),
     _createElementVNode("label", null, [
       _withDirectives(_createElementVNode("input", {
         "onUpdate:modelValue": _cache[0] || (_cache[0] = $event => ((data.value.enabled) = $event)),
@@ -44,7 +44,7 @@ return (_ctx, _cache) => {
       }, null, 512), [
         [_vModelCheckbox, data.value.enabled]
       ]),
-      _cache[12] || (_cache[12] = _createTextVNode(" 启用插件", -1))
+      _cache[13] || (_cache[13] = _createTextVNode(" 启用插件", -1))
     ]),
     _createElementVNode("label", null, [
       _withDirectives(_createElementVNode("input", {
@@ -53,21 +53,30 @@ return (_ctx, _cache) => {
       }, null, 512), [
         [_vModelCheckbox, data.value.auto_translate]
       ]),
-      _cache[13] || (_cache[13] = _createTextVNode(" 入库后自动翻译", -1))
+      _cache[14] || (_cache[14] = _createTextVNode(" 入库后自动翻译", -1))
     ]),
     _createElementVNode("label", null, [
       _withDirectives(_createElementVNode("input", {
-        "onUpdate:modelValue": _cache[2] || (_cache[2] = $event => ((data.value.show_sidebar_nav) = $event)),
+        "onUpdate:modelValue": _cache[2] || (_cache[2] = $event => ((data.value.auto_sync) = $event)),
+        type: "checkbox"
+      }, null, 512), [
+        [_vModelCheckbox, data.value.auto_sync]
+      ]),
+      _cache[15] || (_cache[15] = _createTextVNode(" 自动校对字幕时间轴", -1))
+    ]),
+    _createElementVNode("label", null, [
+      _withDirectives(_createElementVNode("input", {
+        "onUpdate:modelValue": _cache[3] || (_cache[3] = $event => ((data.value.show_sidebar_nav) = $event)),
         type: "checkbox"
       }, null, 512), [
         [_vModelCheckbox, data.value.show_sidebar_nav]
       ]),
-      _cache[14] || (_cache[14] = _createTextVNode(" 在侧栏显示", -1))
+      _cache[16] || (_cache[16] = _createTextVNode(" 在侧栏显示", -1))
     ]),
     _createElementVNode("label", null, [
-      _cache[15] || (_cache[15] = _createTextVNode("订阅模型 ", -1)),
+      _cache[17] || (_cache[17] = _createTextVNode("订阅模型 ", -1)),
       _withDirectives(_createElementVNode("select", {
-        "onUpdate:modelValue": _cache[3] || (_cache[3] = $event => ((data.value.model) = $event)),
+        "onUpdate:modelValue": _cache[4] || (_cache[4] = $event => ((data.value.model) = $event)),
         required: ""
       }, [
         (_openBlock(), _createElementBlock(_Fragment, null, _renderList(models, (model) => {
@@ -87,10 +96,11 @@ return (_ctx, _cache) => {
       ])
     ]),
     _createElementVNode("label", null, [
-      _cache[17] || (_cache[17] = _createTextVNode("推理档位", -1)),
+      _cache[19] || (_cache[19] = _createTextVNode("推理档位", -1)),
       _withDirectives(_createElementVNode("select", {
-        "onUpdate:modelValue": _cache[4] || (_cache[4] = $event => ((data.value.effort) = $event))
-      }, [...(_cache[16] || (_cache[16] = [
+        "onUpdate:modelValue": _cache[5] || (_cache[5] = $event => ((data.value.effort) = $event))
+      }, [...(_cache[18] || (_cache[18] = [
+        _createElementVNode("option", null, "low", -1),
         _createElementVNode("option", null, "medium", -1),
         _createElementVNode("option", null, "high", -1),
         _createElementVNode("option", null, "xhigh", -1)
@@ -99,9 +109,9 @@ return (_ctx, _cache) => {
       ])
     ]),
     _createElementVNode("label", null, [
-      _cache[18] || (_cache[18] = _createTextVNode("本机订阅服务密钥", -1)),
+      _cache[20] || (_cache[20] = _createTextVNode("本机订阅服务密钥", -1)),
       _withDirectives(_createElementVNode("input", {
-        "onUpdate:modelValue": _cache[5] || (_cache[5] = $event => ((data.value.bridge_key) = $event)),
+        "onUpdate:modelValue": _cache[6] || (_cache[6] = $event => ((data.value.bridge_key) = $event)),
         type: "password",
         autocomplete: "new-password",
         placeholder: "已配置旧订阅线路时可留空"
@@ -115,9 +125,9 @@ return (_ctx, _cache) => {
       ])
     ]),
     _createElementVNode("label", null, [
-      _cache[19] || (_cache[19] = _createTextVNode("Whisper 模型目录", -1)),
+      _cache[21] || (_cache[21] = _createTextVNode("Whisper 模型目录", -1)),
       _withDirectives(_createElementVNode("input", {
-        "onUpdate:modelValue": _cache[6] || (_cache[6] = $event => ((data.value.whisper) = $event)),
+        "onUpdate:modelValue": _cache[7] || (_cache[7] = $event => ((data.value.whisper) = $event)),
         placeholder: "留空使用 AutoSubv3 已缓存的模型"
       }, null, 512), [
         [
@@ -129,18 +139,18 @@ return (_ctx, _cache) => {
       ])
     ]),
     _createElementVNode("label", null, [
-      _cache[20] || (_cache[20] = _createTextVNode("额外 STRM 目录，每行一条", -1)),
+      _cache[22] || (_cache[22] = _createTextVNode("额外 STRM 目录，每行一条", -1)),
       _withDirectives(_createElementVNode("textarea", {
-        "onUpdate:modelValue": _cache[7] || (_cache[7] = $event => ((data.value.manual_dirs) = $event)),
+        "onUpdate:modelValue": _cache[8] || (_cache[8] = $event => ((data.value.manual_dirs) = $event)),
         rows: "2"
       }, null, 512), [
         [_vModelText, data.value.manual_dirs]
       ])
     ]),
     _createElementVNode("label", null, [
-      _cache[21] || (_cache[21] = _createTextVNode("Emby 目录映射，每行一条", -1)),
+      _cache[23] || (_cache[23] = _createTextVNode("Emby 目录映射，每行一条", -1)),
       _withDirectives(_createElementVNode("textarea", {
-        "onUpdate:modelValue": _cache[8] || (_cache[8] = $event => ((data.value.emby_directory_map) = $event)),
+        "onUpdate:modelValue": _cache[9] || (_cache[9] = $event => ((data.value.emby_directory_map) = $event)),
         rows: "2",
         placeholder: "/Emby目录=/MoviePilot目录"
       }, null, 512), [
@@ -148,9 +158,9 @@ return (_ctx, _cache) => {
       ])
     ]),
     _createElementVNode("label", null, [
-      _cache[22] || (_cache[22] = _createTextVNode("翻译禁用词，以顿号或换行分隔", -1)),
+      _cache[24] || (_cache[24] = _createTextVNode("翻译禁用词，以顿号或换行分隔", -1)),
       _withDirectives(_createElementVNode("textarea", {
-        "onUpdate:modelValue": _cache[9] || (_cache[9] = $event => ((data.value.banned) = $event)),
+        "onUpdate:modelValue": _cache[10] || (_cache[10] = $event => ((data.value.banned) = $event)),
         rows: "2"
       }, null, 512), [
         [_vModelText, data.value.banned]
@@ -161,17 +171,17 @@ return (_ctx, _cache) => {
       color: "primary",
       loading: __props.saving
     }, {
-      default: _withCtx(() => [...(_cache[23] || (_cache[23] = [
+      default: _withCtx(() => [...(_cache[25] || (_cache[25] = [
         _createTextVNode("保存", -1)
       ]))]),
       _: 1
     }, 8, ["loading"]),
-    _cache[26] || (_cache[26] = _createTextVNode()),
+    _cache[28] || (_cache[28] = _createTextVNode(" ", -1)),
     _createVNode(_component_VBtn, {
       disabled: __props.saving,
-      onClick: _cache[10] || (_cache[10] = $event => (emit('close')))
+      onClick: _cache[11] || (_cache[11] = $event => (emit('close')))
     }, {
-      default: _withCtx(() => [...(_cache[24] || (_cache[24] = [
+      default: _withCtx(() => [...(_cache[26] || (_cache[26] = [
         _createTextVNode("关闭", -1)
       ]))]),
       _: 1
@@ -181,6 +191,6 @@ return (_ctx, _cache) => {
 }
 
 };
-const Config = /*#__PURE__*/_export_sfc(_sfc_main, [['__scopeId',"data-v-ad7087df"]]);
+const Config = /*#__PURE__*/_export_sfc(_sfc_main, [['__scopeId',"data-v-64d30f9e"]]);
 
 export { Config as default };

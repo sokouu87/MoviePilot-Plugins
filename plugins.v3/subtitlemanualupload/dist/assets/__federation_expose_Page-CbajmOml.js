@@ -1,45 +1,7 @@
 import { importShared } from './__federation_fn_import-JrT3xvdd.js';
 import { _ as _export_sfc } from './_plugin-vue_export-helper-pcqpp-6-.js';
 
-true&&(function polyfill() {
-  const relList = document.createElement("link").relList;
-  if (relList && relList.supports && relList.supports("modulepreload")) {
-    return;
-  }
-  for (const link of document.querySelectorAll('link[rel="modulepreload"]')) {
-    processPreload(link);
-  }
-  new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      if (mutation.type !== "childList") {
-        continue;
-      }
-      for (const node of mutation.addedNodes) {
-        if (node.tagName === "LINK" && node.rel === "modulepreload")
-          processPreload(node);
-      }
-    }
-  }).observe(document, { childList: true, subtree: true });
-  function getFetchOpts(link) {
-    const fetchOpts = {};
-    if (link.integrity) fetchOpts.integrity = link.integrity;
-    if (link.referrerPolicy) fetchOpts.referrerPolicy = link.referrerPolicy;
-    if (link.crossOrigin === "use-credentials")
-      fetchOpts.credentials = "include";
-    else if (link.crossOrigin === "anonymous") fetchOpts.credentials = "omit";
-    else fetchOpts.credentials = "same-origin";
-    return fetchOpts;
-  }
-  function processPreload(link) {
-    if (link.ep)
-      return;
-    link.ep = true;
-    const fetchOpts = getFetchOpts(link);
-    fetch(link.href, fetchOpts);
-  }
-}());
-
-const {createTextVNode:_createTextVNode$1,resolveComponent:_resolveComponent$1,withCtx:_withCtx$1,createVNode:_createVNode$1,toDisplayString:_toDisplayString$1,createElementVNode:_createElementVNode$1,openBlock:_openBlock$2,createElementBlock:_createElementBlock$1,createCommentVNode:_createCommentVNode$1,Fragment:_Fragment$1,renderList:_renderList$1,vModelSelect:_vModelSelect$1,withDirectives:_withDirectives$1,withModifiers:_withModifiers,vModelText:_vModelText$1,createBlock:_createBlock$2} = await importShared('vue');
+const {createTextVNode:_createTextVNode$1,resolveComponent:_resolveComponent$1,withCtx:_withCtx$1,createVNode:_createVNode$1,toDisplayString:_toDisplayString$1,createElementVNode:_createElementVNode$1,openBlock:_openBlock$1,createElementBlock:_createElementBlock$1,createCommentVNode:_createCommentVNode$1,Fragment:_Fragment$1,renderList:_renderList$1,vModelSelect:_vModelSelect$1,withDirectives:_withDirectives$1,withModifiers:_withModifiers,vModelText:_vModelText$1,createBlock:_createBlock$1} = await importShared('vue');
 
 
 const _hoisted_1$1 = {
@@ -70,7 +32,7 @@ const {onMounted: onMounted$1,ref: ref$1} = await importShared('vue');
 
 
 
-const _sfc_main$2 = {
+const _sfc_main$1 = {
   __name: 'MediaDialog',
   props: { row: Object, call: Function },
   emits: ['close', 'changed'],
@@ -81,7 +43,7 @@ const emit = __emit;
 const target = ref$1(null), busy = ref$1(false), message = ref$1(''), error = ref$1('');
 const file = ref$1(null), member = ref$1(''), members = ref$1([]), role = ref$1('zh-Hans');
 const fileInput = ref$1(null), glossary = ref$1(null), metadata = ref$1(null);
-const roles = { 'zh-Hans': '简中成品', 'zh-Hant': '繁中成品', 'zh-en': '中英成品', eng: '英文原稿，供 AI 翻译' };
+const roles = { 'zh-Hans': '简中成品', 'zh-Hant': '繁中成品', 'zh-en': '中英成品', 'zh-ja': '中日成品', eng: '英文原稿，供 AI 翻译', jpn: '日文原稿，供 AI 翻译' };
 
 async function act(fn) {
   if (busy.value) return
@@ -118,7 +80,7 @@ function upload() {
       members.value = res.members;
       message.value = '请选择和当前片源对应的字幕';
     } else {
-      message.value = `已上传 ${res.file}（${res.cues} 轴）`;
+      message.value = [`已上传 ${res.file}（${res.cues} 条字幕）`, res.timing?.reason].filter(Boolean).join(' · ');
       file.value = null;
       members.value = [];
       member.value = '';
@@ -168,7 +130,7 @@ return (_ctx, _cache) => {
   const _component_VCard = _resolveComponent$1("VCard");
   const _component_VDialog = _resolveComponent$1("VDialog");
 
-  return (_openBlock$2(), _createBlock$2(_component_VDialog, {
+  return (_openBlock$1(), _createBlock$1(_component_VDialog, {
     "model-value": true,
     "max-width": "650",
     persistent: busy.value,
@@ -188,16 +150,16 @@ return (_ctx, _cache) => {
             default: _withCtx$1(() => [
               _createElementVNode$1("strong", null, _toDisplayString$1(__props.row.title), 1),
               (busy.value && !target.value)
-                ? (_openBlock$2(), _createElementBlock$1("p", _hoisted_1$1, "正在核对影片目录…"))
+                ? (_openBlock$1(), _createElementBlock$1("p", _hoisted_1$1, "正在核对影片目录…"))
                 : _createCommentVNode$1("", true),
               (error.value)
-                ? (_openBlock$2(), _createElementBlock$1("p", _hoisted_2$1, _toDisplayString$1(error.value), 1))
+                ? (_openBlock$1(), _createElementBlock$1("p", _hoisted_2$1, _toDisplayString$1(error.value), 1))
                 : _createCommentVNode$1("", true),
               (message.value)
-                ? (_openBlock$2(), _createElementBlock$1("p", _hoisted_3$1, _toDisplayString$1(message.value), 1))
+                ? (_openBlock$1(), _createElementBlock$1("p", _hoisted_3$1, _toDisplayString$1(message.value), 1))
                 : _createCommentVNode$1("", true),
               (__props.row.directory)
-                ? (_openBlock$2(), _createElementBlock$1("p", _hoisted_4$1, [
+                ? (_openBlock$1(), _createElementBlock$1("p", _hoisted_4$1, [
                     _cache[7] || (_cache[7] = _createElementVNode$1("span", null, "影片目录", -1)),
                     _createElementVNode$1("code", null, _toDisplayString$1(target.value?.directory || __props.row.directory), 1)
                   ]))
@@ -208,14 +170,14 @@ return (_ctx, _cache) => {
                 rel: "noopener noreferrer"
               }, "前往 SubHD ↗", 8, _hoisted_5$1),
               (target.value)
-                ? (_openBlock$2(), _createElementBlock$1(_Fragment$1, { key: 4 }, [
+                ? (_openBlock$1(), _createElementBlock$1(_Fragment$1, { key: 4 }, [
                     (__props.row.original)
-                      ? (_openBlock$2(), _createElementBlock$1("p", _hoisted_6$1, [
+                      ? (_openBlock$1(), _createElementBlock$1("p", _hoisted_6$1, [
                           _createElementVNode$1("span", null, _toDisplayString$1(target.value.folder ? '原盘目录内的外挂，可在播放器手动加载' : '字幕保存到主片旁'), 1),
                           _createElementVNode$1("code", null, [
                             _createTextVNode$1(_toDisplayString$1(target.value.destination), 1),
                             (!target.value.folder)
-                              ? (_openBlock$2(), _createElementBlock$1(_Fragment$1, { key: 0 }, [
+                              ? (_openBlock$1(), _createElementBlock$1(_Fragment$1, { key: 0 }, [
                                   _createTextVNode$1(" · " + _toDisplayString$1(target.value.file), 1)
                                 ], 64))
                               : _createCommentVNode$1("", true)
@@ -237,7 +199,7 @@ return (_ctx, _cache) => {
                         }, null, 544)
                       ]),
                       (members.value.length)
-                        ? (_openBlock$2(), _createElementBlock$1("label", _hoisted_7$1, [
+                        ? (_openBlock$1(), _createElementBlock$1("label", _hoisted_7$1, [
                             _cache[10] || (_cache[10] = _createTextVNode$1("压缩包成员 ", -1)),
                             _withDirectives$1(_createElementVNode$1("select", {
                               "onUpdate:modelValue": _cache[0] || (_cache[0] = $event => ((member).value = $event))
@@ -246,8 +208,8 @@ return (_ctx, _cache) => {
                                 disabled: "",
                                 value: ""
                               }, "选择当前片源的字幕", -1)),
-                              (_openBlock$2(true), _createElementBlock$1(_Fragment$1, null, _renderList$1(members.value, (name) => {
-                                return (_openBlock$2(), _createElementBlock$1("option", { key: name }, _toDisplayString$1(name), 1))
+                              (_openBlock$1(true), _createElementBlock$1(_Fragment$1, null, _renderList$1(members.value, (name) => {
+                                return (_openBlock$1(), _createElementBlock$1("option", { key: name }, _toDisplayString$1(name), 1))
                               }), 128))
                             ], 512), [
                               [_vModelSelect$1, member.value]
@@ -259,7 +221,7 @@ return (_ctx, _cache) => {
                         _withDirectives$1(_createElementVNode$1("select", {
                           "onUpdate:modelValue": _cache[1] || (_cache[1] = $event => ((role).value = $event))
                         }, [
-                          (_openBlock$2(), _createElementBlock$1(_Fragment$1, null, _renderList$1(roles, (label, value) => {
+                          (_openBlock$1(), _createElementBlock$1(_Fragment$1, null, _renderList$1(roles, (label, value) => {
                             return _createElementVNode$1("option", {
                               key: value,
                               value: value,
@@ -282,7 +244,7 @@ return (_ctx, _cache) => {
                       }, 8, ["disabled"])
                     ], 32),
                     (!__props.row.original)
-                      ? (_openBlock$2(), _createElementBlock$1("div", _hoisted_9$1, [
+                      ? (_openBlock$1(), _createElementBlock$1("div", _hoisted_9$1, [
                           _createVNode$1(_component_VBtn, {
                             size: "small",
                             variant: "text",
@@ -308,12 +270,12 @@ return (_ctx, _cache) => {
                         ]))
                       : _createCommentVNode$1("", true),
                     (metadata.value)
-                      ? (_openBlock$2(), _createElementBlock$1("form", {
+                      ? (_openBlock$1(), _createElementBlock$1("form", {
                           key: 2,
                           class: "upload-form",
                           onSubmit: _withModifiers(saveMeta, ["prevent"])
                         }, [
-                          (_openBlock$2(), _createElementBlock$1(_Fragment$1, null, _renderList$1({title:'片名',year:'年份',season:'季',episode:'集'}, (label, key) => {
+                          (_openBlock$1(), _createElementBlock$1(_Fragment$1, null, _renderList$1({title:'片名',year:'年份',season:'季',episode:'集'}, (label, key) => {
                             return _createElementVNode$1("label", { key: key }, [
                               _createTextVNode$1(_toDisplayString$1(label), 1),
                               _withDirectives$1(_createElementVNode$1("input", {
@@ -336,7 +298,7 @@ return (_ctx, _cache) => {
                         ], 32))
                       : _createCommentVNode$1("", true),
                     (glossary.value !== null)
-                      ? (_openBlock$2(), _createElementBlock$1("form", {
+                      ? (_openBlock$1(), _createElementBlock$1("form", {
                           key: 3,
                           class: "upload-form",
                           onSubmit: _withModifiers(saveGlossary, ["prevent"])
@@ -403,9 +365,9 @@ return (_ctx, _cache) => {
 }
 
 };
-const MediaDialog = /*#__PURE__*/_export_sfc(_sfc_main$2, [['__scopeId',"data-v-8bc99dfc"]]);
+const MediaDialog = /*#__PURE__*/_export_sfc(_sfc_main$1, [['__scopeId',"data-v-2da3b610"]]);
 
-const {createElementVNode:_createElementVNode,createTextVNode:_createTextVNode,resolveComponent:_resolveComponent,withCtx:_withCtx,createVNode:_createVNode,openBlock:_openBlock$1,createElementBlock:_createElementBlock,createCommentVNode:_createCommentVNode,toDisplayString:_toDisplayString,vModelText:_vModelText,withDirectives:_withDirectives,vModelSelect:_vModelSelect,createBlock:_createBlock$1,renderList:_renderList,Fragment:_Fragment,vModelCheckbox:_vModelCheckbox,normalizeClass:_normalizeClass,resolveDynamicComponent:_resolveDynamicComponent,vModelRadio:_vModelRadio} = await importShared('vue');
+const {createElementVNode:_createElementVNode,createTextVNode:_createTextVNode,resolveComponent:_resolveComponent,withCtx:_withCtx,createVNode:_createVNode,openBlock:_openBlock,createElementBlock:_createElementBlock,createCommentVNode:_createCommentVNode,toDisplayString:_toDisplayString,vModelText:_vModelText,withDirectives:_withDirectives,vModelSelect:_vModelSelect,createBlock:_createBlock,renderList:_renderList,Fragment:_Fragment,vModelCheckbox:_vModelCheckbox,normalizeClass:_normalizeClass,resolveDynamicComponent:_resolveDynamicComponent,vModelRadio:_vModelRadio} = await importShared('vue');
 
 
 const _hoisted_1 = {
@@ -459,7 +421,7 @@ const _hoisted_15 = {
 const _hoisted_16 = ["value", "aria-label"];
 const _hoisted_17 = { class: "body" };
 const _hoisted_18 = { class: "title" };
-const _hoisted_19 = ["title"];
+const _hoisted_19 = ["title", "onClick"];
 const _hoisted_20 = {
   key: 0,
   class: "badges"
@@ -479,29 +441,46 @@ const _hoisted_26 = { key: 4 };
 const _hoisted_27 = { key: 0 };
 const _hoisted_28 = { key: 1 };
 const _hoisted_29 = { key: 2 };
-const _hoisted_30 = ["href"];
-const _hoisted_31 = { class: "actions" };
-const _hoisted_32 = {
+const _hoisted_30 = { key: 3 };
+const _hoisted_31 = ["href"];
+const _hoisted_32 = { class: "actions" };
+const _hoisted_33 = {
   key: 6,
   class: "pages",
   "aria-label": "片源分页"
 };
-const _hoisted_33 = { class: "path" };
-const _hoisted_34 = {
+const _hoisted_34 = { class: "path" };
+const _hoisted_35 = {
   key: 0,
   class: "error-text",
   role: "alert"
 };
-const _hoisted_35 = {
+const _hoisted_36 = {
   role: "radiogroup",
   "aria-label": "Emby 英文字幕候选"
 };
-const _hoisted_36 = ["value", "disabled"];
+const _hoisted_37 = ["value", "disabled"];
+const _hoisted_38 = { key: 0 };
+const _hoisted_39 = {
+  key: 1,
+  role: "status"
+};
+const _hoisted_40 = { key: 0 };
+const _hoisted_41 = { key: 1 };
+const _hoisted_42 = { key: 0 };
+const _hoisted_43 = {
+  key: 2,
+  role: "alert"
+};
+const _hoisted_44 = { key: 3 };
+const _hoisted_45 = { key: 0 };
+const _hoisted_46 = { key: 1 };
+const _hoisted_47 = { key: 2 };
 
 const {computed,onBeforeUnmount,onMounted,ref,watch} = await importShared('vue');
 
 
-const _sfc_main$1 = {
+const _sfc_main = {
   __name: 'Page',
   props: {
   api: Object,
@@ -668,11 +647,18 @@ function refresh() {
   })
 }
 
-function loadHistory(row, at = 0) {
-  return act(async () => {
-    const result = await call('get', `task_page?target=${encodeURIComponent(row.target)}&offset=${at}`);
-    history.value = { row, at, ...result };
-  })
+async function loadHistory(row, at = 0) {
+  const request = { row, at, jobs: [], loading: true };
+  history.value = request;
+  const current = history.value;
+  const [jobs, files] = await Promise.allSettled([
+    row.target ? call('get', `task_page?target=${encodeURIComponent(row.target)}&offset=${at}`) : { jobs: [], more: false },
+    call('get', 'subtitle_files?id=' + encodeURIComponent(row.id)),
+  ]);
+  if (history.value !== current) return
+  history.value = { ...request, loading: false,
+    ...(jobs.status === 'fulfilled' ? jobs.value : { jobError: errorText(jobs.reason) }),
+    sidecars: files.status === 'fulfilled' ? files.value : { available: false, reason: errorText(files.reason) } };
 }
 
 function aiLabel(row) {
@@ -693,7 +679,8 @@ function badges(row) {
   if (!scripts.length && (row.chinese.includes('embedded') || /内封|内嵌/.test(source)))
     result.push(['视频内嵌字幕', 'info']);
   if (row.chinese.includes('external')) result.push(['外挂中文', 'success']);
-  if (job?.state === 'done' && (files.some(f => f.endsWith('.zh-en.ai.ass')) && files.some(f => f.endsWith('.zh-en.ai.srt'))
+  if (job?.state === 'done' && job.report?.output_layout) result.push([job.detail, 'success']);
+  else if (job?.state === 'done' && (files.some(f => f.endsWith('.zh-en.ai.ass')) && files.some(f => f.endsWith('.zh-en.ai.srt'))
       || /生成双语 ASS 和 SRT/.test(job.detail))) result.push(['已生成双语 ASS 和 SRT', 'success']);
   if (job?.state === 'failed' && /缺少英文字幕|无英文字幕|没有英文字幕|未提取到可用外挂/.test(job.detail))
     result.push(['缺少英文字幕', 'warning']);
@@ -730,11 +717,11 @@ return (_ctx, _cache) => {
   const _component_VCard = _resolveComponent("VCard");
   const _component_VDialog = _resolveComponent("VDialog");
 
-  return (_openBlock$1(), _createElementBlock("div", {
+  return (_openBlock(), _createElementBlock("div", {
     class: _normalizeClass(["records", { compact: __props.compact }])
   }, [
     (__props.compact)
-      ? (_openBlock$1(), _createElementBlock("header", _hoisted_1, [
+      ? (_openBlock(), _createElementBlock("header", _hoisted_1, [
           _cache[22] || (_cache[22] = _createElementVNode("h2", null, "海拉鲁 AI 字幕", -1)),
           _createVNode(_component_VBtn, {
             size: "small",
@@ -749,11 +736,11 @@ return (_ctx, _cache) => {
             _: 1
           }, 8, ["href"])
         ]))
-      : (_openBlock$1(), _createElementBlock("header", _hoisted_2, [
+      : (_openBlock(), _createElementBlock("header", _hoisted_2, [
           _createElementVNode("div", _hoisted_3, [
             _cache[23] || (_cache[23] = _createElementVNode("h2", null, "海拉鲁 AI 字幕", -1)),
             (data.value.model)
-              ? (_openBlock$1(), _createElementBlock("p", _hoisted_4, _toDisplayString(data.value.model) + " · " + _toDisplayString(data.value.effort), 1))
+              ? (_openBlock(), _createElementBlock("p", _hoisted_4, _toDisplayString(data.value.model) + " · " + _toDisplayString(data.value.effort), 1))
               : _createCommentVNode("", true)
           ]),
           _createElementVNode("div", _hoisted_5, [
@@ -814,7 +801,7 @@ return (_ctx, _cache) => {
               _: 1
             }, 8, ["disabled"]),
             (__props.show_switch)
-              ? (_openBlock$1(), _createBlock$1(_component_VBtn, {
+              ? (_openBlock(), _createBlock(_component_VBtn, {
                   key: 0,
                   icon: "mdi-cog-outline",
                   size: "small",
@@ -824,7 +811,7 @@ return (_ctx, _cache) => {
                 }))
               : _createCommentVNode("", true),
             (__props.show_close)
-              ? (_openBlock$1(), _createBlock$1(_component_VBtn, {
+              ? (_openBlock(), _createBlock(_component_VBtn, {
                   key: 1,
                   icon: "mdi-close",
                   size: "small",
@@ -835,11 +822,11 @@ return (_ctx, _cache) => {
               : _createCommentVNode("", true)
           ])
         ])),
-    (_openBlock$1(), _createBlock$1(_resolveDynamicComponent(__props.compact ? 'div' : 'main'), { class: "content" }, {
+    (_openBlock(), _createBlock(_resolveDynamicComponent(__props.compact ? 'div' : 'main'), { class: "content" }, {
       default: _withCtx(() => [
         (!__props.compact)
-          ? (_openBlock$1(), _createElementBlock("nav", _hoisted_8, [
-              (_openBlock$1(), _createElementBlock(_Fragment, null, _renderList(filters, ([label, color], state) => {
+          ? (_openBlock(), _createElementBlock("nav", _hoisted_8, [
+              (_openBlock(), _createElementBlock(_Fragment, null, _renderList(filters, ([label, color], state) => {
                 return _createVNode(_component_VChip, {
                   key: state,
                   tag: "button",
@@ -859,7 +846,7 @@ return (_ctx, _cache) => {
             ]))
           : _createCommentVNode("", true),
         (!__props.compact && selectable.value.length)
-          ? (_openBlock$1(), _createElementBlock("div", _hoisted_9, [
+          ? (_openBlock(), _createElementBlock("div", _hoisted_9, [
               _createVNode(_component_VBtn, {
                 size: "small",
                 variant: "text",
@@ -872,7 +859,7 @@ return (_ctx, _cache) => {
                 _: 1
               }, 8, ["disabled"]),
               (picked.value.length)
-                ? (_openBlock$1(), _createElementBlock(_Fragment, { key: 0 }, _renderList(actions, (spec, action) => {
+                ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, _renderList(actions, (spec, action) => {
                     return _createVNode(_component_VBtn, {
                       key: action,
                       size: "small",
@@ -891,27 +878,27 @@ return (_ctx, _cache) => {
             ]))
           : _createCommentVNode("", true),
         (!__props.compact && data.value.scanning)
-          ? (_openBlock$1(), _createElementBlock("p", _hoisted_10, _toDisplayString(data.value.progress || '正在读取 Emby 片库…'), 1))
+          ? (_openBlock(), _createElementBlock("p", _hoisted_10, _toDisplayString(data.value.progress || '正在读取 Emby 片库…'), 1))
           : _createCommentVNode("", true),
         (loadError.value || actionError.value)
-          ? (_openBlock$1(), _createElementBlock("p", _hoisted_11, _toDisplayString(actionError.value || loadError.value), 1))
+          ? (_openBlock(), _createElementBlock("p", _hoisted_11, _toDisplayString(actionError.value || loadError.value), 1))
           : _createCommentVNode("", true),
         (notice.value)
-          ? (_openBlock$1(), _createElementBlock("p", _hoisted_12, _toDisplayString(notice.value), 1))
+          ? (_openBlock(), _createElementBlock("p", _hoisted_12, _toDisplayString(notice.value), 1))
           : _createCommentVNode("", true),
         (!visibleRows.value.length && !loadError.value)
-          ? (_openBlock$1(), _createElementBlock("p", _hoisted_13, _toDisplayString(loading.value ? '正在读取…' : __props.compact ? '暂无最近入库电影' : '当前筛选没有片源'), 1))
+          ? (_openBlock(), _createElementBlock("p", _hoisted_13, _toDisplayString(loading.value ? '正在读取…' : __props.compact ? '暂无最近入库电影' : '当前筛选没有片源'), 1))
           : _createCommentVNode("", true),
         _createElementVNode("div", _hoisted_14, [
-          (_openBlock$1(true), _createElementBlock(_Fragment, null, _renderList(visibleRows.value, (row) => {
-            return (_openBlock$1(), _createElementBlock("article", {
+          (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(visibleRows.value, (row) => {
+            return (_openBlock(), _createElementBlock("article", {
               key: row.id,
               class: _normalizeClass(["task", { marked: selected.value.includes(row.task?.id) }])
             }, [
               (!__props.compact)
-                ? (_openBlock$1(), _createElementBlock("label", _hoisted_15, [
+                ? (_openBlock(), _createElementBlock("label", _hoisted_15, [
                     (row.task)
-                      ? _withDirectives((_openBlock$1(), _createElementBlock("input", {
+                      ? _withDirectives((_openBlock(), _createElementBlock("input", {
                           key: 0,
                           "onUpdate:modelValue": _cache[7] || (_cache[7] = $event => ((selected).value = $event)),
                           type: "checkbox",
@@ -925,11 +912,14 @@ return (_ctx, _cache) => {
                 : _createCommentVNode("", true),
               _createElementVNode("div", _hoisted_17, [
                 _createElementVNode("div", _hoisted_18, [
-                  _createElementVNode("strong", {
-                    title: __props.compact ? row.title || row.file : undefined
+                  _createElementVNode("button", {
+                    type: "button",
+                    class: "media-link",
+                    title: row.title || row.file,
+                    onClick: $event => (loadHistory(row))
                   }, _toDisplayString(row.title || row.file), 9, _hoisted_19),
                   (row.task)
-                    ? (_openBlock$1(), _createBlock$1(_component_VChip, {
+                    ? (_openBlock(), _createBlock(_component_VChip, {
                         key: 0,
                         class: "row-state",
                         size: "x-small",
@@ -944,11 +934,11 @@ return (_ctx, _cache) => {
                     : _createCommentVNode("", true)
                 ]),
                 (!__props.compact)
-                  ? (_openBlock$1(), _createElementBlock(_Fragment, { key: 0 }, [
+                  ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
                       (badges(row).length)
-                        ? (_openBlock$1(), _createElementBlock("div", _hoisted_20, [
-                            (_openBlock$1(true), _createElementBlock(_Fragment, null, _renderList(badges(row), ([label,color]) => {
-                              return (_openBlock$1(), _createBlock$1(_component_VChip, {
+                        ? (_openBlock(), _createElementBlock("div", _hoisted_20, [
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(badges(row), ([label,color]) => {
+                              return (_openBlock(), _createBlock(_component_VChip, {
                                 key: label,
                                 size: "small",
                                 variant: "tonal",
@@ -963,70 +953,73 @@ return (_ctx, _cache) => {
                           ]))
                         : _createCommentVNode("", true),
                       (row.original && row.directory)
-                        ? (_openBlock$1(), _createElementBlock("div", _hoisted_21, "影片目录 " + _toDisplayString(row.directory), 1))
+                        ? (_openBlock(), _createElementBlock("div", _hoisted_21, "影片目录 " + _toDisplayString(row.directory), 1))
                         : (row.file)
-                          ? (_openBlock$1(), _createElementBlock("div", _hoisted_22, _toDisplayString(row.file), 1))
+                          ? (_openBlock(), _createElementBlock("div", _hoisted_22, _toDisplayString(row.file), 1))
                           : _createCommentVNode("", true),
                       _createElementVNode("div", _hoisted_23, [
                         _createElementVNode("span", null, _toDisplayString(row.recent ? 'MoviePilot 入库' : '') + _toDisplayString(row.recent && row.emby ? ' · ' : '') + _toDisplayString(row.emby ? 'Emby' : ''), 1),
                         (row.added)
-                          ? (_openBlock$1(), _createElementBlock("time", _hoisted_24, _toDisplayString(when(row.added)), 1))
+                          ? (_openBlock(), _createElementBlock("time", _hoisted_24, _toDisplayString(when(row.added)), 1))
                           : _createCommentVNode("", true),
                         (row.task?.origin)
-                          ? (_openBlock$1(), _createElementBlock("span", _hoisted_25, _toDisplayString(row.task.origin), 1))
+                          ? (_openBlock(), _createElementBlock("span", _hoisted_25, _toDisplayString(row.task.origin), 1))
                           : _createCommentVNode("", true)
                       ]),
                       (row.reason || row.task?.detail)
-                        ? (_openBlock$1(), _createElementBlock("p", {
+                        ? (_openBlock(), _createElementBlock("p", {
                             key: 3,
                             class: _normalizeClass(["detail", { 'error-text': row.task?.state === 'failed' }])
                           }, _toDisplayString(row.task?.detail || row.reason), 3))
                         : _createCommentVNode("", true),
                       (row.task)
-                        ? (_openBlock$1(), _createElementBlock("details", _hoisted_26, [
+                        ? (_openBlock(), _createElementBlock("details", _hoisted_26, [
                             _createElementVNode("summary", null, "任务 #" + _toDisplayString(row.task.id) + " · 字幕与审校记录", 1),
                             (row.task.report.source)
-                              ? (_openBlock$1(), _createElementBlock("p", _hoisted_27, _toDisplayString(row.task.report.source), 1))
+                              ? (_openBlock(), _createElementBlock("p", _hoisted_27, _toDisplayString(row.task.report.source), 1))
+                              : _createCommentVNode("", true),
+                            (row.task.report.timing)
+                              ? (_openBlock(), _createElementBlock("p", _hoisted_28, "时间轴 · " + _toDisplayString(row.task.report.timing.reason), 1))
                               : _createCommentVNode("", true),
                             (row.task.report.translation_mode === 'embedded_chinese')
-                              ? (_openBlock$1(), _createElementBlock("p", _hoisted_28, " 英文复用 " + _toDisplayString(row.task.report.existing_english || 0) + " 条 · AI 补齐 " + _toDisplayString(row.task.report.generated_english || 0) + " 条 ", 1))
+                              ? (_openBlock(), _createElementBlock("p", _hoisted_29, " 英文复用 " + _toDisplayString(row.task.report.existing_english || 0) + " 条 · AI 补齐 " + _toDisplayString(row.task.report.generated_english || 0) + " 条 ", 1))
                               : _createCommentVNode("", true),
                             (row.task.created)
-                              ? (_openBlock$1(), _createElementBlock("p", _hoisted_29, [
+                              ? (_openBlock(), _createElementBlock("p", _hoisted_30, [
                                   _createTextVNode(_toDisplayString(when(row.task.created, true)), 1),
                                   (row.task.finished)
-                                    ? (_openBlock$1(), _createElementBlock(_Fragment, { key: 0 }, [
+                                    ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
                                         _createTextVNode(" · 完成 " + _toDisplayString(when(row.task.finished, true)), 1)
                                       ], 64))
                                     : _createCommentVNode("", true)
                                 ]))
                               : _createCommentVNode("", true),
-                            (_openBlock$1(true), _createElementBlock(_Fragment, null, _renderList(row.task.report.files, (file) => {
-                              return (_openBlock$1(), _createElementBlock("p", { key: file }, _toDisplayString(file), 1))
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(row.task.report.files, (file) => {
+                              return (_openBlock(), _createElementBlock("p", { key: file }, _toDisplayString(file), 1))
                             }), 128)),
-                            (_openBlock$1(true), _createElementBlock(_Fragment, null, _renderList(row.task.report.warnings, (issues, id) => {
-                              return (_openBlock$1(), _createElementBlock("p", { key: id }, "第 " + _toDisplayString(id) + " 轴 · " + _toDisplayString(issues.join('、')), 1))
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(row.task.report.warnings, (issues, id) => {
+                              return (_openBlock(), _createElementBlock("p", { key: id }, "第 " + _toDisplayString(id) + " 轴 · " + _toDisplayString(issues.join('、')), 1))
                             }), 128)),
-                            (_openBlock$1(true), _createElementBlock(_Fragment, null, _renderList(row.task.report.ambiguities, (item) => {
-                              return (_openBlock$1(), _createElementBlock("p", {
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(row.task.report.ambiguities, (item) => {
+                              return (_openBlock(), _createElementBlock("p", {
                                 key: item.id
                               }, "第 " + _toDisplayString(item.id) + " 轴 · " + _toDisplayString(item.options.join(' / ')) + " · " + _toDisplayString(item.reason), 1))
                             }), 128)),
-                            (_openBlock$1(true), _createElementBlock(_Fragment, null, _renderList(row.task.report.sources, (url) => {
-                              return (_openBlock$1(), _createElementBlock("div", { key: url }, [
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(row.task.report.sources, (url) => {
+                              return (_openBlock(), _createElementBlock("div", { key: url }, [
                                 (/^https?:\/\//i.test(url))
-                                  ? (_openBlock$1(), _createElementBlock("a", {
+                                  ? (_openBlock(), _createElementBlock("a", {
                                       key: 0,
                                       href: url,
                                       target: "_blank",
                                       rel: "noopener noreferrer"
-                                    }, _toDisplayString(url), 9, _hoisted_30))
+                                    }, _toDisplayString(url), 9, _hoisted_31))
                                   : _createCommentVNode("", true)
                               ]))
                             }), 128)),
                             (row.task_count > 1)
-                              ? (_openBlock$1(), _createBlock$1(_component_VBtn, {
-                                  key: 3,
+                              ? (_openBlock(), _createBlock(_component_VBtn, {
+                                  key: 4,
                                   size: "small",
                                   variant: "text",
                                   onClick: $event => (loadHistory(row))
@@ -1042,7 +1035,7 @@ return (_ctx, _cache) => {
                     ], 64))
                   : _createCommentVNode("", true)
               ]),
-              _createElementVNode("div", _hoisted_31, [
+              _createElementVNode("div", _hoisted_32, [
                 _createVNode(_component_VBtn, {
                   class: "quick-action",
                   size: "small",
@@ -1070,7 +1063,7 @@ return (_ctx, _cache) => {
                   _: 1
                 }, 8, ["disabled", "onClick"]),
                 (!row.original)
-                  ? (_openBlock$1(), _createBlock$1(_component_VBtn, {
+                  ? (_openBlock(), _createBlock(_component_VBtn, {
                       key: 0,
                       class: "quick-action",
                       size: "small",
@@ -1089,7 +1082,7 @@ return (_ctx, _cache) => {
                     }, 1032, ["aria-label", "title", "loading", "disabled", "onClick"]))
                   : _createCommentVNode("", true),
                 (!__props.compact && can('cancel', row))
-                  ? (_openBlock$1(), _createBlock$1(_component_VBtn, {
+                  ? (_openBlock(), _createBlock(_component_VBtn, {
                       key: 1,
                       size: "small",
                       variant: "text",
@@ -1108,7 +1101,7 @@ return (_ctx, _cache) => {
           }), 128))
         ]),
         (!__props.compact && (offset.value || data.value.more))
-          ? (_openBlock$1(), _createElementBlock("nav", _hoisted_32, [
+          ? (_openBlock(), _createElementBlock("nav", _hoisted_33, [
               _createVNode(_component_VBtn, {
                 size: "small",
                 variant: "tonal",
@@ -1138,7 +1131,7 @@ return (_ctx, _cache) => {
       _: 1
     })),
     (upload.value)
-      ? (_openBlock$1(), _createBlock$1(MediaDialog, {
+      ? (_openBlock(), _createBlock(MediaDialog, {
           key: 2,
           row: upload.value,
           call: call,
@@ -1156,7 +1149,7 @@ return (_ctx, _cache) => {
     }, {
       default: _withCtx(() => [
         (englishOptions.value)
-          ? (_openBlock$1(), _createBlock$1(_component_VCard, { key: 0 }, {
+          ? (_openBlock(), _createBlock(_component_VCard, { key: 0 }, {
               default: _withCtx(() => [
                 _createVNode(_component_VCardTitle, { id: "hyrule-english" }, {
                   default: _withCtx(() => [...(_cache[30] || (_cache[30] = [
@@ -1166,14 +1159,14 @@ return (_ctx, _cache) => {
                 }),
                 _createVNode(_component_VCardText, null, {
                   default: _withCtx(() => [
-                    _createElementVNode("p", _hoisted_33, _toDisplayString(englishOptions.value.file), 1),
+                    _createElementVNode("p", _hoisted_34, _toDisplayString(englishOptions.value.file), 1),
                     _cache[31] || (_cache[31] = _createElementVNode("p", null, "请核对片源版本，再下载并翻译。", -1)),
                     (actionError.value)
-                      ? (_openBlock$1(), _createElementBlock("p", _hoisted_34, _toDisplayString(actionError.value), 1))
+                      ? (_openBlock(), _createElementBlock("p", _hoisted_35, _toDisplayString(actionError.value), 1))
                       : _createCommentVNode("", true),
-                    _createElementVNode("div", _hoisted_35, [
-                      (_openBlock$1(true), _createElementBlock(_Fragment, null, _renderList(englishOptions.value.candidates, (item) => {
-                        return (_openBlock$1(), _createElementBlock("label", {
+                    _createElementVNode("div", _hoisted_36, [
+                      (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(englishOptions.value.candidates, (item) => {
+                        return (_openBlock(), _createElementBlock("label", {
                           key: item.index,
                           class: "english-option"
                         }, [
@@ -1183,7 +1176,7 @@ return (_ctx, _cache) => {
                             type: "radio",
                             value: item.index,
                             disabled: busy.value
-                          }, null, 8, _hoisted_36), [
+                          }, null, 8, _hoisted_37), [
                             [_vModelRadio, englishIndex.value]
                           ]),
                           _createElementVNode("span", null, [
@@ -1237,7 +1230,7 @@ return (_ctx, _cache) => {
     }, {
       default: _withCtx(() => [
         (pending.value)
-          ? (_openBlock$1(), _createBlock$1(_component_VCard, { key: 0 }, {
+          ? (_openBlock(), _createBlock(_component_VCard, { key: 0 }, {
               default: _withCtx(() => [
                 _createVNode(_component_VCardTitle, { id: "hyrule-confirm" }, {
                   default: _withCtx(() => [
@@ -1284,26 +1277,81 @@ return (_ctx, _cache) => {
     _createVNode(_component_VDialog, {
       "model-value": Boolean(history.value),
       "max-width": "640",
+      scrollable: "",
       "aria-labelledby": "hyrule-history",
       "onUpdate:modelValue": _cache[20] || (_cache[20] = open => { if (!open) history.value = null; })
     }, {
       default: _withCtx(() => [
         (history.value)
-          ? (_openBlock$1(), _createBlock$1(_component_VCard, { key: 0 }, {
+          ? (_openBlock(), _createBlock(_component_VCard, { key: 0 }, {
               default: _withCtx(() => [
                 _createVNode(_component_VCardTitle, { id: "hyrule-history" }, {
-                  default: _withCtx(() => [
-                    _createTextVNode(_toDisplayString(history.value.row.title) + " · 历史任务", 1)
-                  ]),
+                  default: _withCtx(() => [...(_cache[35] || (_cache[35] = [
+                    _createTextVNode("字幕详情", -1)
+                  ]))]),
                   _: 1
                 }),
-                _createVNode(_component_VCardText, null, {
+                _createVNode(_component_VCardText, { class: "subtitle-details" }, {
                   default: _withCtx(() => [
-                    (_openBlock$1(true), _createElementBlock(_Fragment, null, _renderList(history.value.jobs, (job) => {
-                      return (_openBlock$1(), _createElementBlock("p", {
-                        key: job.id
-                      }, "#" + _toDisplayString(job.id) + " · " + _toDisplayString(filters[job.state]?.[0]) + " · " + _toDisplayString(job.detail), 1))
-                    }), 128))
+                    _createElementVNode("h3", null, _toDisplayString(history.value.row.title || history.value.row.file), 1),
+                    _createElementVNode("p", null, _toDisplayString(history.value.row.path || history.value.row.display), 1),
+                    (history.value.row.reason)
+                      ? (_openBlock(), _createElementBlock("p", _hoisted_38, _toDisplayString(history.value.row.reason), 1))
+                      : _createCommentVNode("", true),
+                    (history.value.loading)
+                      ? (_openBlock(), _createElementBlock("p", _hoisted_39, "正在读取字幕文件与处理记录…"))
+                      : (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
+                          _cache[36] || (_cache[36] = _createElementVNode("h4", null, "当前外挂文件", -1)),
+                          (!history.value.sidecars?.available)
+                            ? (_openBlock(), _createElementBlock("p", _hoisted_40, _toDisplayString(history.value.sidecars?.reason), 1))
+                            : (!history.value.sidecars.files.length)
+                              ? (_openBlock(), _createElementBlock("p", _hoisted_41, "未发现与此片源同名的外挂字幕"))
+                              : _createCommentVNode("", true),
+                          (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(history.value.sidecars?.files, (file) => {
+                            return (_openBlock(), _createElementBlock("div", {
+                              key: file.name
+                            }, [
+                              _createElementVNode("p", null, _toDisplayString(file.name), 1),
+                              (file.timing)
+                                ? (_openBlock(), _createElementBlock("p", _hoisted_42, "上传时 · " + _toDisplayString(file.timing.reason), 1))
+                                : _createCommentVNode("", true)
+                            ]))
+                          }), 128)),
+                          _cache[37] || (_cache[37] = _createElementVNode("h4", null, "字幕处理记录", -1)),
+                          (history.value.jobError)
+                            ? (_openBlock(), _createElementBlock("p", _hoisted_43, _toDisplayString(history.value.jobError), 1))
+                            : (!history.value.jobs.length)
+                              ? (_openBlock(), _createElementBlock("p", _hoisted_44, "暂无处理记录"))
+                              : _createCommentVNode("", true),
+                          (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(history.value.jobs, (job) => {
+                            return (_openBlock(), _createElementBlock("div", {
+                              key: job.id,
+                              class: "history-job"
+                            }, [
+                              _createElementVNode("strong", null, _toDisplayString(filters[job.state]?.[0] || job.state) + " · #" + _toDisplayString(job.id), 1),
+                              _createElementVNode("p", null, [
+                                _createTextVNode(_toDisplayString(job.origin), 1),
+                                (job.created)
+                                  ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                                      _createTextVNode(" · " + _toDisplayString(when(job.created, true)), 1)
+                                    ], 64))
+                                  : _createCommentVNode("", true)
+                              ]),
+                              (job.detail)
+                                ? (_openBlock(), _createElementBlock("p", _hoisted_45, _toDisplayString(job.detail), 1))
+                                : _createCommentVNode("", true),
+                              (job.report?.source)
+                                ? (_openBlock(), _createElementBlock("p", _hoisted_46, "字幕来源 · " + _toDisplayString(job.report.source), 1))
+                                : _createCommentVNode("", true),
+                              (job.report?.timing)
+                                ? (_openBlock(), _createElementBlock("p", _hoisted_47, "时间轴 · " + _toDisplayString(job.report.timing.reason), 1))
+                                : _createCommentVNode("", true),
+                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(job.report?.files, (file) => {
+                                return (_openBlock(), _createElementBlock("p", { key: file }, _toDisplayString(file), 1))
+                              }), 128))
+                            ]))
+                          }), 128))
+                        ], 64))
                   ]),
                   _: 1
                 }),
@@ -1311,22 +1359,22 @@ return (_ctx, _cache) => {
                   default: _withCtx(() => [
                     _createVNode(_component_VSpacer),
                     (history.value.at)
-                      ? (_openBlock$1(), _createBlock$1(_component_VBtn, {
+                      ? (_openBlock(), _createBlock(_component_VBtn, {
                           key: 0,
                           onClick: _cache[17] || (_cache[17] = $event => (loadHistory(history.value.row, history.value.at - 100)))
                         }, {
-                          default: _withCtx(() => [...(_cache[35] || (_cache[35] = [
+                          default: _withCtx(() => [...(_cache[38] || (_cache[38] = [
                             _createTextVNode("上一页", -1)
                           ]))]),
                           _: 1
                         }))
                       : _createCommentVNode("", true),
                     (history.value.more)
-                      ? (_openBlock$1(), _createBlock$1(_component_VBtn, {
+                      ? (_openBlock(), _createBlock(_component_VBtn, {
                           key: 1,
                           onClick: _cache[18] || (_cache[18] = $event => (loadHistory(history.value.row, history.value.at + 100)))
                         }, {
-                          default: _withCtx(() => [...(_cache[36] || (_cache[36] = [
+                          default: _withCtx(() => [...(_cache[39] || (_cache[39] = [
                             _createTextVNode("下一页", -1)
                           ]))]),
                           _: 1
@@ -1335,7 +1383,7 @@ return (_ctx, _cache) => {
                     _createVNode(_component_VBtn, {
                       onClick: _cache[19] || (_cache[19] = $event => (history.value = null))
                     }, {
-                      default: _withCtx(() => [...(_cache[37] || (_cache[37] = [
+                      default: _withCtx(() => [...(_cache[40] || (_cache[40] = [
                         _createTextVNode("关闭", -1)
                       ]))]),
                       _: 1
@@ -1355,30 +1403,6 @@ return (_ctx, _cache) => {
 }
 
 };
-const Page = /*#__PURE__*/_export_sfc(_sfc_main$1, [['__scopeId',"data-v-9ead3957"]]);
+const Page = /*#__PURE__*/_export_sfc(_sfc_main, [['__scopeId',"data-v-5ff16496"]]);
 
-const {openBlock:_openBlock,createBlock:_createBlock} = await importShared('vue');
-
-
-const _sfc_main = {
-  __name: 'AppPage',
-  props: { api: Object, pluginId: { type: String, default: 'SubtitleManualUpload' } },
-  setup(__props) {
-
-
-
-return (_ctx, _cache) => {
-  return (_openBlock(), _createBlock(Page, {
-    api: __props.api,
-    "plugin-id": __props.pluginId,
-    show_switch: false,
-    show_close: false
-  }, null, 8, ["api", "plugin-id"]))
-}
-}
-
-};
-
-const {createApp} = await importShared('vue');
-
-createApp(_sfc_main).mount('#app');
+export { Page as default };

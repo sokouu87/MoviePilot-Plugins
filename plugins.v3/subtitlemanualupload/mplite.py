@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import task_history
 from .emby_subtitles import EmbySubtitles
-from .media import chinese_script, english_text
+from .media import JAPANESE_LABEL, chinese_script, english_text
 from .subtitles import MAX_SUBTITLE, parse, upload_member
 
 KINDS = {"movie": "Movie", "tv": "Episode"}
@@ -20,7 +20,7 @@ STATES = {"queued": "pending", "running": "in_progress", "done": "completed",
           "failed": "failed", "cancelled": "cancelled", "skipped": "ignored"}
 ROLES = {"zh": "zh-Hans", "chs": "zh-Hans", "chi": "zh-Hans", "zh-hans": "zh-Hans", "zh-cn": "zh-Hans",
          "cht": "zh-Hant", "zh-hant": "zh-Hant", "zh-tw": "zh-Hant", "bilingual": "zh-en",
-         "zh-en": "zh-en", "en": "eng", "eng": "eng"}
+         "zh-en": "zh-en", "zh-ja": "zh-ja", "ja": "jpn", "jpn": "jpn", "en": "eng", "eng": "eng"}
 TARGET = re.compile(r"[0-9a-f]{64}")
 
 
@@ -50,7 +50,7 @@ def ids(body):
 
 
 def job_view(job, key):
-    return {"id": str(job["id"]), "target_id": key, "video_file": job["file"], "file_name": job["file"],
+    return {**job, "id": str(job["id"]), "target_id": key, "video_file": job["file"], "file_name": job["file"],
             "status": STATES[job["state"]], "message": job["detail"], "error": job["detail"] if job["state"] == "failed" else "",
             "active": job["state"] in ("queued", "running"), "add_time": job["created"],
             "output_path": " · ".join(job["report"].get("files") or [])}
@@ -97,11 +97,12 @@ class MPLite:
         rows = [{**media(row), **job_view(row["task"], row["id"])} for row in result["rows"][:size]]
         return {"items": rows, "page": page, "total": result["matches"], "has_more": offset + size < result["matches"]}
 
-    def auto_transfer_queue(self):
+    def auto_transfer_queue(self, offset: int = 0):
         studio = self.plugin._active()
         with studio.db() as connection:
-            history = task_history.page(connection, limit=40, native_only=True)
-        return {"tasks": [job_view(job, job["target"]) for job in history["jobs"] if job["origin"] == "入库触发"],
+            history = task_history.page(connection, offset=offset, limit=40, native_only=True, scope="transfer")
+        return {"tasks": [job_view(job, job["target"]) for job in history["jobs"]],
+                "more": history["more"], "total": history["total"],
                 "enabled": bool(studio.config["auto_translate"])}
 
     @staticmethod
@@ -215,13 +216,15 @@ class MPLite:
         members = [""] if ext else contents
         if len(members) > 50:
             raise ValueError("字幕包内容过多，请在本地解压后选择需要的字幕")
-        english = bool(ext and english_text(parse(contents, ext)))
+        english = bool(ext and not JAPANESE_LABEL.search(filename) and english_text(parse(contents, ext)))
         preview, options = [], {}
         for member in members:
             source = member or filename
             extension = ext or Path(source).suffix.lower()
             script = chinese_script(source)
-            role = ("zh-en" if re.search(r"zh[-_.]en|双语|雙語|中英", source, re.I) else
+            role = ("zh-ja" if re.search(r"zh[-_.]ja|中日|日中|简日|繁日", source, re.I) else
+                    "zh-en" if re.search(r"zh[-_.]en|双语|雙語|中英", source, re.I) else
+                    "jpn" if JAPANESE_LABEL.search(source) else
                     "zh-Hant" if script == "hant" else
                     "eng" if english or re.search(r"(?<![a-z])eng(?:lish)?(?![a-z])", source, re.I) else "zh-Hans")
             upload_id = uuid4().hex
