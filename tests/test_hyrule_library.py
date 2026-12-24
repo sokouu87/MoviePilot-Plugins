@@ -73,6 +73,70 @@ def test_combines_recent_task_and_emby_with_one_search_result(tmp_path):
     assert library.prepare(studio, state, library.key_for(str(another)), True)["emby_source"] == ("test", "2")
 
 
+def test_prepare_does_not_materialize_catalog_or_read_other_jobs(tmp_path, monkeypatch):
+    class LookupOnly(dict):
+        def items(self):
+            pytest.fail("single-item preparation traversed the catalog")
+
+    root = tmp_path / "movies"
+    root.mkdir()
+    movie = root / "one.mkv"
+    movie.touch()
+    studio = Studio(tmp_path / "state", {}, None)
+    key = studio.register(movie)
+    studio.override_meta(key, metadata(movie, title="Edited"))
+    state = snapshot(root, emby("Movie", "1", "/emby-media/one.mkv", "Original"))
+    original = state["catalog"][key].copy()
+    state["catalog"] = LookupOnly(state["catalog"])
+    monkeypatch.setattr(library.task_history, "by_target", lambda conn: pytest.fail("read all jobs"))
+    assert library.prepare(studio, state, key, True)["emby_source"] == ("test", "1")
+    assert state["catalog"][key] == original
+    assert studio.target(key)[1]["title"] == "Edited"
+    assert library.prepare(studio, {}, key)["target"] == key
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_prepare_unlisted_target_needs_visible_history_or_catalog(tmp_path, monkeypatch, hidden):
+    monkeypatch.setattr(library.task_history, "by_target", lambda conn: pytest.fail("read all jobs"))
+    movie = tmp_path / "local.mkv"
+    movie.touch()
+    studio = Studio(tmp_path / "state", {}, None)
+    key = studio.register(movie)
+    with studio.db() as conn:
+        conn.execute("UPDATE target SET listed=0 WHERE id=?", (key,))
+        conn.execute("INSERT INTO job(target,state,hidden) VALUES (?,'done',?)", (key, hidden))
+    if hidden:
+        with pytest.raises(ValueError, match="尚未连接"):
+            library.prepare(studio, {}, key)
+    else:
+        assert library.prepare(studio, {}, key)["target"] == key
+    state = snapshot(tmp_path, emby("Movie", "1", "/emby-media/local.mkv", "Local"))
+    assert library.prepare(studio, state, key)["target"] == key
+    with studio.db() as conn:
+        assert conn.execute("SELECT listed FROM target WHERE id=?", (key,)).fetchone()[0] == int(hidden)
+
+
+@pytest.mark.parametrize("unusual_path", [False, True])
+def test_prepare_preserves_existing_target_with_non_path_id(tmp_path, unusual_path):
+    movie = tmp_path / "old.mkv"
+    movie.touch()
+    studio = Studio(tmp_path / "state", {}, None)
+    key = studio.register(movie)
+    with studio.db() as conn:
+        saved = f"{tmp_path}//old.mkv" if unusual_path else str(movie)
+        conn.execute("UPDATE target SET id='old',path=? WHERE id=?", (saved, key))
+    state = snapshot(tmp_path, emby("Movie", "1", "/emby-media/old.mkv", "Old"))
+    for source in ({}, state):
+        assert library.prepare(studio, source, key)["target"] == "old"
+
+
+def test_prepare_unknown_target_never_loads_job_reports(tmp_path, monkeypatch):
+    studio = Studio(tmp_path / "state", {}, None)
+    monkeypatch.setattr(library.task_history, "by_target", lambda conn: pytest.fail("read all jobs"))
+    with pytest.raises(ValueError, match="尚未连接"):
+        library.prepare(studio, {}, "0" * 64)
+
+
 def test_disc_hides_failed_fragments_and_uploads_to_verified_primary(tmp_path):
     root = tmp_path / "movies"
     folder = root / "某部电影 (2024)"
@@ -88,6 +152,8 @@ def test_disc_hides_failed_fragments_and_uploads_to_verified_primary(tmp_path):
     key = studio.register(fragment)
     with studio.db() as conn:
         conn.execute("INSERT INTO job(target,state,detail) VALUES (?,'failed','缺少英文字幕')", (key,))
+    with pytest.raises(ValueError, match="尚未连接"):
+        library.prepare(studio, {}, key)
     state = snapshot(root, *(emby("Episode", str(n), f"/emby-media/某部电影 (2024)/BDMV/STREAM/{file.name}", "分段")
                              for n, file in enumerate((main, fragment), 1)))
     with studio.db() as conn:
