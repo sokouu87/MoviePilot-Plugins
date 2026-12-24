@@ -173,9 +173,9 @@ def catalog(rows, locations, mappings):
     return result
 
 
-def merge(conn, snapshot):
+def merge(conn, snapshot, *, summary=False):
     rows = {key: {**row, "recent": False, "task": None} for key, row in snapshot.get("catalog", {}).items()}
-    jobs = task_history.by_target(conn)
+    jobs = task_history.summaries(conn) if summary else task_history.by_target(conn)
     targets = conn.execute("SELECT id,path,meta,edited FROM target WHERE listed=1 OR id IN (SELECT target FROM job WHERE hidden=0)")
     return _merge_targets(rows, targets, jobs)
 
@@ -210,12 +210,10 @@ def _merge_targets(rows, targets, jobs):
     return rows
 
 
-def page(conn, snapshot, query, state, order, offset, kind="all"):
-    if state not in FILTERS or order not in ("asc", "desc") or kind not in ("all", "Movie", "Episode"):
-        raise ValueError("筛选或排序无效")
+def _page_rows(conn, snapshot, query, state, order, offset, kind):
     words = query.casefold().split()
     counted, found = Counter(), []
-    for row in merge(conn, snapshot).values():
+    for row in merge(conn, snapshot, summary=True).values():
         if kind != "all" and row["kind"] != kind:
             continue
         if not all(word in (row["title"] + " " + row["alias"] + " " + row["file"]).casefold() for word in words):
@@ -233,8 +231,28 @@ def page(conn, snapshot, query, state, order, offset, kind="all"):
             found.append(row)
     found.sort(key=lambda row: (max(row["added"], timestamp((row.get("task") or {}).get("created"), utc=True)),
                                 row["title"].casefold()), reverse=order == "desc")
+    selected = found[offset:offset + PAGE_SIZE]
+    tasks = task_history.details(conn, [row["task"]["id"] for row in selected if row["task"]])
+    for row in selected:
+        if row["task"]:
+            row["task"] = tasks[row["task"]["id"]]
+    return selected, counted, len(found)
+
+
+def page(conn, snapshot, query, state, order, offset, kind="all"):
+    if state not in FILTERS or order not in ("asc", "desc") or kind not in ("all", "Movie", "Episode"):
+        raise ValueError("筛选或排序无效")
+    # 筛选和任务详情要来自同一快照。访问挂载目录前结束这里开启的读事务。
+    own_transaction = not conn.in_transaction
+    if own_transaction:
+        conn.execute("BEGIN")
+    try:
+        selected, counted, matches = _page_rows(conn, snapshot, query, state, order, offset, kind)
+    finally:
+        if own_transaction:
+            conn.rollback()
     visible = []
-    for row in found[offset:offset + PAGE_SIZE]:
+    for row in selected:
         path = Path(row["path"]) if row["path"] else None
         label = str(path if row["folder"] else path.parent) if path else str(PurePosixPath(row["display"]).parent)
         if row["folder"] and not path:
@@ -245,8 +263,8 @@ def page(conn, snapshot, query, state, order, offset, kind="all"):
         visible.append({**{k: v for k, v in row.items() if k not in ("root", "meta", "primary", "alias")},
                         "directory": label, "available": available,
                         "search_url": "https://subhd.tv/search/" + quote(row["title"], safe="")})
-    return {"rows": visible, "counts": dict(counted), "matches": len(found), "page_size": PAGE_SIZE,
-            "more": offset + PAGE_SIZE < len(found), "scanned": snapshot.get("created")}
+    return {"rows": visible, "counts": dict(counted), "matches": matches, "page_size": PAGE_SIZE,
+            "more": offset + PAGE_SIZE < matches, "scanned": snapshot.get("created")}
 
 
 def subtitle_files(studio, snapshot, key):

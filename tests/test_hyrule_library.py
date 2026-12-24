@@ -39,6 +39,83 @@ def snapshot(root, *items):
     return {"catalog": library.catalog(rows, {"test": ["/emby-media"]}, maps), "rows": rows}
 
 
+def test_library_page_limits_report_parsing_and_preserves_caller_transaction(tmp_path, monkeypatch):
+    studio = Studio(tmp_path / "state", {}, None)
+    size = library.PAGE_SIZE
+    with studio.db() as conn:
+        for i in range(size + 1):
+            path = tmp_path / f"Film-{i:03d}.mkv"
+            key = library.key_for(str(path))
+            conn.execute("INSERT INTO target(id,path,meta) VALUES (?,?,'{\"title\":\"Film\"}')", (key, str(path)))
+            conn.execute("INSERT INTO job(target,state,report) VALUES (?,'done','{\"item\":1}')", (key,))
+            conn.execute("INSERT INTO job(target,state,hidden) VALUES (?,'failed',1)", (key,))
+        seen = []
+        describe = library.task_history.describe
+
+        def record(row):
+            seen.append(row["id"])
+            return describe(row)
+
+        monkeypatch.setattr(library.task_history, "describe", record)
+        last = library.page(conn, {}, "", "all", "desc", size)
+        assert conn.in_transaction
+        assert last["matches"] == size + 1 and not last["more"]
+        assert len(last["rows"]) == 1
+        row = last["rows"][0]
+        assert row["task_count"] == 1 and row["task"]["report"]["item"] == 1
+        assert seen == [row["task"]["id"]]
+        assert not library.page(conn, {}, "", "failed", "asc", 0)["rows"]
+        assert len(seen) == 1
+
+
+def test_report_error_is_limited_to_selected_rows_and_releases_the_read_transaction(tmp_path):
+    studio = Studio(tmp_path / "state", {}, None)
+    movie = tmp_path / "broken.mkv"
+    movie.touch()
+    key = studio.register(movie)
+    with studio.db() as conn:
+        conn.execute("INSERT INTO job(target,state,report) VALUES (?,'done','{')", (key,))
+    with studio.db() as conn:
+        assert not library.page(conn, {}, "other", "all", "desc", 0)["rows"]
+        with pytest.raises(ValueError):
+            library.page(conn, {}, "", "done", "desc", 0)
+        assert not conn.in_transaction
+
+
+def test_library_page_job_snapshot_ends_before_file_checks(tmp_path, monkeypatch):
+    studio = Studio(tmp_path / "state", {}, None)
+    movie = tmp_path / "film.mkv"
+    movie.touch()
+    key = studio.register(movie)
+    with studio.db() as setup:
+        assert setup.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        setup.execute("INSERT INTO job(target,state) VALUES (?,'running')", (key,))
+
+    merge = library.merge
+    is_file = Path.is_file
+    checked = []
+
+    def change_after_selection(conn, *args, **kwargs):
+        rows = merge(conn, *args, **kwargs)
+        with studio.db() as other:
+            other.execute("UPDATE job SET state='done', hidden=1 WHERE target=?", (key,))
+        return rows
+
+    with studio.db() as conn:
+        def check_file(path):
+            if path == movie:
+                checked.append(path)
+                assert not conn.in_transaction
+            return is_file(path)
+
+        monkeypatch.setattr(library, "merge", change_after_selection)
+        monkeypatch.setattr(Path, "is_file", check_file)
+        page = library.page(conn, {}, "", "running", "desc", 0)
+        assert page["rows"][0]["task"]["state"] == "running"
+        assert checked == [movie]
+        assert conn.execute("SELECT hidden FROM job WHERE target=?", (key,)).fetchone()[0] == 1
+
+
 def test_reads_primary_playlist_languages_and_rejects_truncation():
     data = playlist(b"00213", b"zho")
     assert disc.read_playlist(data) == [("00213", 1200, {"zho"})]

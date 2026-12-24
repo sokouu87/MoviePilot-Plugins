@@ -95,13 +95,30 @@ def describe(row):
 
 
 def by_target(conn):
+    return _group_jobs(conn, "j.*,t.path,t.meta", describe)
+
+
+def summaries(conn):
+    return _group_jobs(conn, "j.id,j.target,j.state,j.created", dict)
+
+
+def _group_jobs(conn, fields, project):
     records = {}
-    rows = conn.execute("""SELECT j.*,t.path,t.meta FROM job j JOIN target t ON t.id=j.target WHERE j.hidden=0
+    rows = conn.execute(f"""SELECT {fields} FROM job j JOIN target t ON t.id=j.target WHERE j.hidden=0
                          ORDER BY j.state IN ('queued','running') DESC,j.created DESC,j.id DESC""")
     for row in rows:
         job, count = records.get(row["target"], (None, 0))
-        records[row["target"]] = (job or describe(row), count + 1)
+        records[row["target"]] = (job or project(row), count + 1)
     return records
+
+
+def details(conn, ids):
+    if not ids:
+        return {}
+    marks = ",".join("?" for _ in ids)
+    rows = conn.execute(f"""SELECT j.*,t.path,t.meta FROM job j JOIN target t ON t.id=j.target
+                           WHERE j.id IN ({marks})""", ids)
+    return {row["id"]: describe(row) for row in rows}
 
 
 def page(conn, state="all", order="desc", offset=0, limit=100, native_only=False, target="", scope="all"):
