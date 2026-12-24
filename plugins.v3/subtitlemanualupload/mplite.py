@@ -127,14 +127,16 @@ class MPLite:
     def timeline_tasks(body: dict):
         return {"tasks": []}
 
-    def _job(self, studio, key):
+    @staticmethod
+    def _jobs(studio, selected):
+        if not selected:
+            return []
         with studio.db() as connection:
-            jobs = task_history.page(connection, limit=1, native_only=True, target=key)["jobs"]
-        return jobs[0] if jobs else None
+            return task_history.latest_native(connection, selected)
 
     def ai_tasks(self, body: dict):
         studio = self.plugin._active()
-        return {"tasks": [job_view(job, key) for key in ids(body) if (job := self._job(studio, key))]}
+        return {"tasks": [job_view(job, job["target"]) for job in self._jobs(studio, ids(body))]}
 
     def ai_submit(self, body: dict):
         studio = self.plugin._active()
@@ -153,7 +155,8 @@ class MPLite:
             if target["original"]:
                 raise HTTPException(422, "原盘请下载后手动上传字幕")
             key = target["target"]
-            last = self._job(studio, key)
+            jobs = self._jobs(studio, [key])
+            last = jobs[0] if jobs else None
             active = last and last["state"] in ("queued", "running")
             source = target.get("emby_source")
             if choice is not None:
@@ -187,8 +190,7 @@ class MPLite:
 
     def ai_cancel(self, body: dict):
         studio = self.plugin._active()
-        running = [job["id"] for key in ids(body) if (job := self._job(studio, key))
-                   and job["state"] in ("queued", "running")]
+        running = [job["id"] for job in self._jobs(studio, ids(body)) if job["state"] in ("queued", "running")]
         if running:
             self.plugin._check(studio.manage, "cancel", running)
         return self.ai_tasks(body)

@@ -94,6 +94,27 @@ def describe(row):
     return body
 
 
+def latest_native(conn, targets):
+    """按客户端选择顺序返回最新任务。同一秒内以更大的任务 ID 为准。"""
+    if not targets:
+        return []
+    if len(targets) == 1:
+        rows = conn.execute("""SELECT j.*, t.path, t.meta FROM job j JOIN target t ON t.id=j.target
+            WHERE j.hidden=0 AND j.legacy_id IS NULL AND j.target=?
+            ORDER BY j.created DESC, j.id DESC LIMIT 1""", targets)
+    else:
+        slots = ",".join("?" for _ in targets)
+        # 只对 ID 排名，避免把每个片源的全部历史报告放进临时表。
+        rows = conn.execute(f"""WITH ranked AS (
+            SELECT id, row_number() OVER (PARTITION BY target ORDER BY created DESC, id DESC) AS position
+            FROM job WHERE hidden=0 AND legacy_id IS NULL AND target IN ({slots})
+        )
+        SELECT j.*, t.path, t.meta FROM ranked r JOIN job j ON j.id=r.id
+            JOIN target t ON t.id=j.target WHERE r.position=1""", targets)
+    latest = {row["target"]: describe(row) for row in rows}
+    return [latest[key] for key in targets if key in latest]
+
+
 def by_target(conn):
     records = {}
     rows = conn.execute("""SELECT j.*,t.path,t.meta FROM job j JOIN target t ON t.id=j.target WHERE j.hidden=0
