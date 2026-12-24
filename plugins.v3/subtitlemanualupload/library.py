@@ -297,17 +297,20 @@ def subtitle_files(studio, snapshot, key):
 def _prepare_row(conn, snapshot, key):
     item = snapshot.get("catalog", {}).get(key)
     rows = {key: dict(item)} if item else {}
-    target = conn.execute("SELECT * FROM target WHERE id=?", (key,)).fetchone()
+
+    def visible_target(ident):
+        return conn.execute("""SELECT t.* FROM target t WHERE t.id=? AND
+            (t.listed=1 OR EXISTS (SELECT 1 FROM job j WHERE j.target=t.id AND j.hidden=0))""", (ident,)).fetchone()
+
+    target = visible_target(key)
     if target and key_for(str(Path(target["path"]))) == key:
         targets = [target]
     else:
         # 旧记录的 id 可能和当前系统的路径键不同。只反查路径，不加载整库任务报告。
-        targets = (conn.execute("SELECT * FROM target WHERE id=?", (ident,)).fetchone()
+        targets = (visible_target(ident)
                    for ident, path in conn.execute("SELECT id,path FROM target ORDER BY rowid")
-                   if key_for(str(Path(path))) == key)
-    visible = (t for t in targets if t and (t["listed"] == 1 or conn.execute(
-        "SELECT 1 FROM job WHERE target=? AND hidden=0 LIMIT 1", (t["id"],)).fetchone()))
-    return _merge_targets(rows, visible, {}).get(key)
+                   if ident != key and key_for(str(Path(path))) == key)
+    return _merge_targets(rows, filter(None, targets), {}).get(key)
 
 
 def prepare(studio, snapshot, key, include_emby=False):

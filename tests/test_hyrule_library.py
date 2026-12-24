@@ -130,6 +130,19 @@ def test_prepare_preserves_existing_target_with_non_path_id(tmp_path, unusual_pa
         assert library.prepare(studio, source, key)["target"] == "old"
 
 
+def test_prepare_hidden_canonical_path_does_not_mask_visible_old_target(tmp_path):
+    movie = tmp_path / "old.mkv"
+    movie.touch()
+    studio = Studio(tmp_path / "state", {}, None)
+    key = studio.register(movie)
+    with studio.db() as conn:
+        conn.execute("UPDATE target SET listed=0 WHERE id=?", (key,))
+        conn.execute("INSERT INTO target(id,path,meta) SELECT 'old',?,meta FROM target WHERE id=?",
+                     (f"{tmp_path}//old.mkv", key))
+        assert library.merge(conn, {})[key]["target"] == "old"
+    assert library.prepare(studio, {}, key)["target"] == "old"
+
+
 def test_prepare_unknown_target_never_loads_job_reports(tmp_path, monkeypatch):
     studio = Studio(tmp_path / "state", {}, None)
     monkeypatch.setattr(library.task_history, "by_target", lambda conn: pytest.fail("read all jobs"))
