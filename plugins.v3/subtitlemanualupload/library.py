@@ -176,7 +176,12 @@ def catalog(rows, locations, mappings):
 def merge(conn, snapshot):
     rows = {key: {**row, "recent": False, "task": None} for key, row in snapshot.get("catalog", {}).items()}
     jobs = task_history.by_target(conn)
-    for target in conn.execute("SELECT id,path,meta,edited FROM target WHERE listed=1 OR id IN (SELECT target FROM job WHERE hidden=0)"):
+    targets = conn.execute("SELECT id,path,meta,edited FROM target WHERE listed=1 OR id IN (SELECT target FROM job WHERE hidden=0)")
+    return _merge_targets(rows, targets, jobs)
+
+
+def _merge_targets(rows, targets, jobs):
+    for target in targets:
         path = Path(target["path"])
         if disc.parent(path) is not None:
             continue
@@ -199,7 +204,9 @@ def merge(conn, snapshot):
             row["alias"] += " " + row["title"]
             row["title"] = title_label(target_meta["title"], target_meta.get("year"), target_meta.get("season"), target_meta.get("episode"))
             row["meta"] = target_meta
-        row.update(target=target["id"], task=task, task_count=count)
+        # 同路径有旧 ID 时，任务和提交入口都优先指向可见的规范 ID。
+        if target["id"] == key or row.get("target") != key:
+            row.update(target=target["id"], task=task, task_count=count)
     return rows
 
 
@@ -289,9 +296,28 @@ def subtitle_files(studio, snapshot, key):
             return {"available": False, "files": [], "reason": "暂时无法读取片源目录"}
 
 
+def _prepare_row(conn, snapshot, key):
+    item = snapshot.get("catalog", {}).get(key)
+    rows = {key: dict(item)} if item else {}
+
+    def visible_target(ident):
+        return conn.execute("""SELECT t.* FROM target t WHERE t.id=? AND
+            (t.listed=1 OR EXISTS (SELECT 1 FROM job j WHERE j.target=t.id AND j.hidden=0))""", (ident,)).fetchone()
+
+    target = visible_target(key)
+    if target and key_for(str(Path(target["path"]))) == key:
+        targets = [target]
+    else:
+        # 旧记录的 id 可能和当前系统的路径键不同。只反查路径，不加载整库任务报告。
+        targets = (visible_target(ident)
+                   for ident, path in conn.execute("SELECT id,path FROM target ORDER BY rowid")
+                   if ident != key and key_for(str(Path(path))) == key)
+    return _merge_targets(rows, filter(None, targets), {}).get(key)
+
+
 def prepare(studio, snapshot, key, include_emby=False):
     with studio.db() as conn:
-        row = merge(conn, snapshot).get(key)
+        row = _prepare_row(conn, snapshot, key)
     if not row or not row["path"]:
         raise ValueError("MoviePilot 尚未连接这个片源的目录")
     path = Path(row["path"])
