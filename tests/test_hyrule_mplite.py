@@ -15,6 +15,64 @@ from hyrule_mplite_test import inventory
 from hyrule_mplite_test.studio import EMPTY, Studio
 
 
+def test_mobile_latest_jobs_skip_hidden_and_imported_and_keep_selection_order(tmp_path):
+    studio = Studio(tmp_path, {}, None)
+    mobile = MPLite(types.SimpleNamespace(_active=lambda: studio, _check=lambda call, *args: call(*args)))
+    first, second, missing = ("a" * 64, "b" * 64, "c" * 64)
+    with studio.db() as db:
+        db.executemany("INSERT INTO target(id,path,meta) VALUES(?,?,'{}')",
+                       [(first, "first.mkv"), (second, "second.mkv")])
+        db.executemany("""INSERT INTO job(target,state,created,hidden,legacy_id,report)
+                          VALUES (?,?,?,?,?,?)""", [
+            (first, "running", "2026-01-01", 0, None, "{}"),
+            (first, "failed", "2026-01-02", 0, None, "{}"),
+            (first, "done", "2026-01-02", 0, None, '{"files":["new.srt"]}'),
+            (first, "failed", "2026-01-03", 1, None, "bad"),
+            (second, "queued", "2026-01-01", 0, None, "{}"),
+            (second, "done", "2026-01-02", 0, "imported", "bad"),
+        ])
+    body = {"target_ids": [second, missing, first, second]}
+    tasks = mobile.ai_tasks(body)["tasks"]
+    assert [(t["target_id"], t["status"], t["output_path"]) for t in tasks] == [
+        (second, "pending", ""), (first, "completed", "new.srt"),
+    ]
+    cancelled = mobile.ai_cancel(body)["tasks"]
+    assert [t["status"] for t in cancelled] == ["cancelled", "completed"]
+    with studio.db() as db:
+        assert db.execute("SELECT cancel_requested FROM job WHERE state='running'").fetchone()[0] == 0
+
+
+def test_mobile_empty_selection_and_50_targets_do_not_open_per_target(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    studio = Studio(tmp_path, {}, None)
+    mobile = MPLite(types.SimpleNamespace(_active=lambda: studio))
+    selected = [f"{i:064x}" for i in range(50)]
+    with studio.db() as db:
+        db.executemany("INSERT INTO target(id,path,meta) VALUES(?,?,'{}')",
+                       [(k, f"{i}.mkv") for i, k in enumerate(selected)])
+        db.executemany("INSERT INTO job(target,state) VALUES(?,'done')", [(k,) for k in selected])
+    connect = studio.db
+    connections, queries = [], []
+
+    @contextmanager
+    def tracked():
+        with connect() as db:
+            connections.append(db)
+            db.set_trace_callback(lambda sql: queries.append(sql.split()[0].upper()))
+            yield db
+
+    monkeypatch.setattr(studio, "db", tracked)
+    assert mobile.ai_tasks({"target_ids": []}) == {"tasks": []}
+    with pytest.raises(HTTPException):
+        mobile.ai_tasks({"target_ids": selected + [selected[0]]})
+    assert not connections
+    tasks = mobile.ai_tasks({"target_ids": selected[::-1]})["tasks"]
+    assert [t["target_id"] for t in tasks] == selected[::-1]
+    assert len(connections) == 1
+    assert sum(op in ("WITH", "SELECT") for op in queries) == 1
+
+
 def test_native_config_only_updates_shared_options():
     before = {"model": "gpt-6.2-sol", "effort": "medium", "auto_translate": True, "bridge_key": "existing"}
     incoming = {"auto_search_on_transfer": False, "subhd_url": "https://example.org",
