@@ -2,6 +2,7 @@ import sys
 import threading
 import types
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -70,7 +71,8 @@ def test_native_client_search_status_subhd_and_actions(tmp_path):
     item = draft["items"][0]
     with pytest.raises(HTTPException):
         mobile.apply_upload({"session_id": draft["session_id"], "items": [{**item, "target_id": "0" * 64}]})
-    written = mobile.apply_upload({"session_id": draft["session_id"], "items": [item]})["written"][0]
+    with patch("hyrule_mplite_test.timing.probe_streams", side_effect=FileNotFoundError("ffprobe")):
+        written = mobile.apply_upload({"session_id": draft["session_id"], "items": [item]})["written"][0]
     assert written["filename"] == movie.with_suffix(".zh-Hans.manual.srt").name
     assert movie.with_suffix(".zh-Hans.manual.srt").read_bytes() == original
     with pytest.raises(HTTPException):

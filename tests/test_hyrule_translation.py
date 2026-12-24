@@ -23,7 +23,7 @@ module = types.ModuleType("hyrule_test")
 module.__path__ = [str(PACKAGE)]
 sys.modules[module.__name__] = module
 from hyrule_test.subtitles import Cue, ass_time, parse, render, upload_member, write_file
-from hyrule_test.translation import batches, check_item, translate, validated_glossary
+from hyrule_test.translation import check_item, translate, validated_glossary
 from hyrule_test.studio import EMPTY, Studio
 from hyrule_test import task_history
 
@@ -124,9 +124,9 @@ class Subtitles(unittest.TestCase):
             self.assertEqual(rows[7]["zh"],"你好")
             self.assertEqual(report["warnings"],{})
             self.assertEqual(sum(s=="research" for s,_ in calls),1)
-        self.assertEqual([len(b) for b in batches(cues)],[82,82])
 
-    def test_target_selection_and_safe_upload(self):
+    @patch("hyrule_test.timing.probe_streams", side_effect=FileNotFoundError("ffprobe"))
+    def test_target_selection_and_safe_upload(self, _probe):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             studio=Studio(root,{},None)
@@ -138,6 +138,7 @@ class Subtitles(unittest.TestCase):
             self.assertEqual(studio.submit(key),studio.submit(key))
             self.assertEqual(len(studio.history()),1)
             stored=studio.upload(key,"../../elsewhere.srt",SAMPLE,"","eng")
+            self.assertEqual(stored["timing"]["code"], "tool")
             self.assertEqual(stored["file"],"Film S01E04.eng.manual.srt")
             with self.assertRaises(ValueError):
                 studio.upload(key,"x.srt",SAMPLE.replace(b"Hello",b"Goodbye"),"","eng")
@@ -324,7 +325,26 @@ class TaskHistory(unittest.TestCase):
         with self.assertRaises(ValueError):
             studio.manage("cancel", [True])
 
-    def test_cooperative_cancellation_before_publish(self):
+    def test_restart_locks_before_checking_the_target(self):
+        studio = Studio(self.root, self.config, None)
+        job = studio.submit(studio.register(self.movie))
+        studio.manage("cancel", [job])
+        is_original = task_history.disc.is_original
+
+        def check_lock(path):
+            with studio.db() as other:
+                other.execute("PRAGMA busy_timeout=0")
+                with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                    other.execute("BEGIN IMMEDIATE")
+            return is_original(path)
+
+        with patch.object(task_history.disc, "is_original", side_effect=check_lock) as probe:
+            self.assertEqual(len(studio.manage("restart", [job])["new_jobs"]), 1)
+            probe.assert_called()
+
+    @patch("hyrule_test.studio.probe_streams", side_effect=FileNotFoundError("ffprobe"))
+    @patch("hyrule_test.timing.probe_streams", side_effect=FileNotFoundError("ffprobe"))
+    def test_cooperative_cancellation_before_publish(self, _timing_probe, _probe):
         studio = Studio(self.root, self.config, None)
         key = studio.register(self.movie)
         studio.upload(key, "稿件.srt", SAMPLE, "", "eng")
@@ -398,7 +418,9 @@ class TaskHistory(unittest.TestCase):
         studio.manage("delete", [rerun])
         self.assertTrue(all(p.exists() for p in outputs))
 
-    def test_restart_uses_new_files_and_retry_finishes_a_partial_pair(self):
+    @patch("hyrule_test.studio.probe_streams", side_effect=FileNotFoundError("ffprobe"))
+    @patch("hyrule_test.timing.probe_streams", side_effect=FileNotFoundError("ffprobe"))
+    def test_restart_uses_new_files_and_retry_finishes_a_partial_pair(self, _timing_probe, _probe):
         studio = Studio(self.root, self.config, None)
         key = studio.register(self.movie)
         studio.upload(key, "source.srt", SAMPLE, "", "eng")

@@ -68,8 +68,9 @@ def test_rerun_prefers_sdh_that_covers_english_dialogue(tmp_path, monkeypatch):
 
 def test_sdh_sound_cues_and_timing_jitter_do_not_outrank_plain_dialogue(tmp_path, monkeypatch):
     movie = tmp_path / "movie.mkv"
-    plain = b"1\n00:00:01,000 --> 00:00:02,500\nYou can stay.\n"
-    sdh = (b"1\n00:00:01,100 --> 00:00:02,800\n[sighs] You can stay.\n\n"
+    # 两个中点分别落在另一条轴之外 200 ms 和 280 ms，仍在 300 ms 容差内。
+    plain = b"1\n00:00:01,000 --> 00:00:01,400\nYou can stay.\n"
+    sdh = (b"1\n00:00:01,400 --> 00:00:01,960\n[sighs] You can stay.\n\n"
            b"2\n00:02:18,000 --> 00:02:22,600\n[wind blowing]\n")
     movie.with_suffix(".eng.sdh.srt").write_bytes(sdh)
     monkeypatch.setattr(media, "extract_track", lambda *args, **kwargs: parse(plain, ".srt"))
