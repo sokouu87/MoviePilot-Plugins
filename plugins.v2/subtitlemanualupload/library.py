@@ -204,7 +204,9 @@ def _merge_targets(rows, targets, jobs):
             row["alias"] += " " + row["title"]
             row["title"] = title_label(target_meta["title"], target_meta.get("year"), target_meta.get("season"), target_meta.get("episode"))
             row["meta"] = target_meta
-        row.update(target=target["id"], task=task, task_count=count)
+        # 同路径有旧 ID 时，任务和提交入口都优先指向可见的规范 ID。
+        if target["id"] == key or row.get("target") != key:
+            row.update(target=target["id"], task=task, task_count=count)
     return rows
 
 

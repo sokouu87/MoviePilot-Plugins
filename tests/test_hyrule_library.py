@@ -143,6 +143,24 @@ def test_prepare_hidden_canonical_path_does_not_mask_visible_old_target(tmp_path
     assert library.prepare(studio, {}, key)["target"] == "old"
 
 
+@pytest.mark.parametrize("alias_first", [True, False])
+def test_prepare_and_list_agree_when_two_visible_ids_have_the_same_path(tmp_path, alias_first):
+    movie = tmp_path / "shared.mkv"
+    movie.touch()
+    studio = Studio(tmp_path / "state", {}, None)
+    key = studio.register(movie)
+    with studio.db() as conn:
+        conn.execute("INSERT INTO target(id,path,meta) SELECT 'old',?,meta FROM target WHERE id=?",
+                     (f"{tmp_path}//shared.mkv", key))
+        if alias_first:
+            conn.execute("UPDATE target SET rowid=0 WHERE id='old'")
+        conn.execute("INSERT INTO job(target,state) VALUES ('old','failed'),(?,'running')", (key,))
+        row = library.merge(conn, {})[key]
+    assert library.prepare(studio, {}, key)["target"] == row["target"] == key
+    assert row["task"]["state"] == "running"
+    assert row["task_count"] == 1
+
+
 def test_prepare_unknown_target_never_loads_job_reports(tmp_path, monkeypatch):
     studio = Studio(tmp_path / "state", {}, None)
     monkeypatch.setattr(library.task_history, "by_target", lambda conn: pytest.fail("read all jobs"))
