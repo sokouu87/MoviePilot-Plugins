@@ -529,7 +529,10 @@ class Studio:
             while not self.stop.is_set():
                 with self.db() as conn:
                     conn.execute("BEGIN IMMEDIATE")
-                    job = conn.execute("SELECT * FROM job WHERE state='queued' ORDER BY id LIMIT 1").fetchone()
+                    # 空闲时按 active_job 索引探测，避免每五秒遍历已结束的记录。领取仍按任务 id 排队。
+                    job = None
+                    if conn.execute("SELECT 1 FROM job WHERE state IN ('queued','running') ORDER BY target LIMIT 1").fetchone():
+                        job = conn.execute("SELECT * FROM job WHERE state='queued' ORDER BY id LIMIT 1").fetchone()
                     if job:
                         conn.execute("UPDATE job SET state='running' WHERE id=?", (job["id"],))
                 if not job:
