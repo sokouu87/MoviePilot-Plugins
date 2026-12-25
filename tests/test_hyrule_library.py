@@ -61,26 +61,26 @@ def test_index_reuses_one_connection_but_commits_before_requesting_the_next_path
         opened.append(connect(*args, **kwargs))
         return opened[-1]
 
-    def files(observer):
-        yield tmp_path / "unavailable.mkv", None
-        assert not opened
-        yield movie, {"title": "first", "added": "2026-01-01"}
-        assert observer.execute("SELECT count(*) FROM target").fetchone()[0] == 1
-        with observer:
-            observer.execute("UPDATE target SET edited=1,meta=json_set(meta,'$.title','edited')")
-        yield tmp_path / "offline.mkv", None
-        yield movie, {"title": "second", "added": "2026-02-01"}
-        yield manual, None
-        raise OSError("mount unavailable")
-
     with closing(connect(studio.root / "studio.sqlite", timeout=0)) as reader:
         monkeypatch.setattr(sqlite3, "connect", tracked)
-        studio.register_index(iter(()))
+        with studio.index_writer():
+            pass
         assert not opened
-        studio.register_index([("relative.mkv", None), (tmp_path / "missing.mkv", None)])
+        with studio.index_writer() as register:
+            register("relative.mkv")
+            register(tmp_path / "missing.mkv")
         assert not opened
-        with pytest.raises(OSError, match="mount unavailable"):
-            studio.register_index(files(reader))
+        with pytest.raises(OSError, match="mount unavailable"), studio.index_writer() as register:
+            register(tmp_path / "unavailable.mkv")
+            assert not opened
+            register(movie, {"title": "first", "added": "2026-01-01"})
+            assert reader.execute("SELECT count(*) FROM target").fetchone()[0] == 1
+            with reader:
+                reader.execute("UPDATE target SET edited=1,meta=json_set(meta,'$.title','edited')")
+            register(tmp_path / "offline.mkv")
+            register(movie, {"title": "second", "added": "2026-02-01"})
+            register(manual)
+            raise OSError("mount unavailable")
         rows = reader.execute("SELECT path,meta FROM target ORDER BY rowid").fetchall()
         assert [p for p, _ in rows] == [str(movie), str(manual)]
         assert json.loads(rows[0][1]) == {"title": "edited", "added": "2026-02-01"}
@@ -97,8 +97,9 @@ def test_index_db_error_preserves_previous_rows_and_stops_before_next_file(tmp_p
     with studio.db() as conn:
         conn.execute("INSERT INTO target(id,path,meta) VALUES ('legacy',?,'{}')", (str(conflicting),))
 
-    with pytest.raises(sqlite3.IntegrityError):
-        studio.register_index((p, None) for p in (first, conflicting, last))
+    with pytest.raises(sqlite3.IntegrityError), studio.index_writer() as register:
+        for path in (first, conflicting, last):
+            register(path)
     with studio.db() as conn:
         assert [row["path"] for row in conn.execute("SELECT path FROM target ORDER BY rowid")] == [
             str(conflicting), str(first)

@@ -167,50 +167,6 @@ class SubtitleManualUpload(_PluginBase):
         self._index_error = ""
 
         def index():
-            def entries():
-                page, previous = 1, None
-                indexed = set()
-                while not studio.stop.is_set():
-                    rows = TransferHistory.list_by_page(db=session, page=page, count=250, status=True)
-                    if not rows:
-                        break
-                    signature = (rows[0].id, rows[-1].id)
-                    if signature == previous:
-                        raise ValueError("整理历史的分页没有前进")
-                    previous = signature
-                    for r in rows:
-                        if studio.stop.is_set():
-                            return
-                        item = r.dest_fileitem or {}
-                        path = Path(item.get("path") or r.dest or "")
-                        if (item.get("storage") or getattr(r, "dest_storage", None) or "local") == "local":
-                            root = disc.parent(path)
-                            path = root or path
-                            if path in indexed:
-                                continue
-                            indexed.add(path)
-                            if root:
-                                name, year = disc.title(root)
-                                meta = metadata(path, title=name, year=year)
-                            else:
-                                meta = metadata(path, title=r.title, year=r.year, season=r.seasons,
-                                                episode=r.episodes, series_id=series_identity(r))
-                            yield path, {**meta, "added": library.timestamp(r.date)}
-                    if len(rows) < 250:
-                        break
-                    page += 1
-                for line in str(studio.config["manual_dirs"] or "").splitlines():
-                    folder = Path(line.strip())
-                    if not line.strip() or not folder.is_absolute() or not folder.is_dir():
-                        continue
-                    for file in folder.rglob("*.strm"):
-                        if studio.stop.is_set():
-                            return
-                        path = disc.parent(file) or file
-                        if path not in indexed:
-                            indexed.add(path)
-                            yield path, None
-
             session = None
             try:
                 try:
@@ -222,7 +178,49 @@ class SubtitleManualUpload(_PluginBase):
                     self._history_error = "旧联动任务记录暂时无法读取"
                     logger.warning("[海拉鲁 AI 字幕] 旧任务读取失败：%s", type(exc).__name__)
                 session = SessionFactory() if SessionFactory else None
-                studio.register_index(entries())
+                with studio.index_writer() as register:
+                    page, previous = 1, None
+                    indexed = set()
+                    while not studio.stop.is_set():
+                        rows = TransferHistory.list_by_page(db=session, page=page, count=250, status=True)
+                        if not rows:
+                            break
+                        signature = (rows[0].id, rows[-1].id)
+                        if signature == previous:
+                            raise ValueError("整理历史的分页没有前进")
+                        previous = signature
+                        for r in rows:
+                            if studio.stop.is_set():
+                                return
+                            item = r.dest_fileitem or {}
+                            path = Path(item.get("path") or r.dest or "")
+                            if (item.get("storage") or getattr(r, "dest_storage", None) or "local") == "local":
+                                root = disc.parent(path)
+                                path = root or path
+                                if path in indexed:
+                                    continue
+                                indexed.add(path)
+                                if root:
+                                    name, year = disc.title(root)
+                                    meta = metadata(path, title=name, year=year)
+                                else:
+                                    meta = metadata(path, title=r.title, year=r.year, season=r.seasons,
+                                                    episode=r.episodes, series_id=series_identity(r))
+                                register(path, {**meta, "added": library.timestamp(r.date)})
+                        if len(rows) < 250:
+                            break
+                        page += 1
+                    for line in str(studio.config["manual_dirs"] or "").splitlines():
+                        folder = Path(line.strip())
+                        if not line.strip() or not folder.is_absolute() or not folder.is_dir():
+                            continue
+                        for file in folder.rglob("*.strm"):
+                            if studio.stop.is_set():
+                                return
+                            path = disc.parent(file) or file
+                            if path not in indexed:
+                                indexed.add(path)
+                                register(path)
             except Exception as exc:
                 if self._studio is studio:
                     self._index_error = f"索引读取失败：{type(exc).__name__}"

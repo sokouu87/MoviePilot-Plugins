@@ -89,7 +89,8 @@ class Studio:
     def register(self, path, meta=None):
         return self._register(path, meta, self.db)
 
-    def register_index(self, entries):
+    @contextmanager
+    def index_writer(self):
         with ExitStack() as stack:
             conn = None
 
@@ -99,8 +100,10 @@ class Studio:
                     conn = stack.enter_context(self.db())
                 return conn
 
-            for path, meta in entries:
-                self._register(path, meta, index_db)
+            def register(path, meta=None):
+                return self._register(path, meta, index_db)
+
+            yield register
 
     def _register(self, path, meta, open_db):
         path = Path(path)
