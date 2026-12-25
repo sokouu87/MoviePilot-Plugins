@@ -1,7 +1,10 @@
 """统一搜索、原盘归组和字幕写入路径回归。"""
 
+import json
+import sqlite3
 import sys
 import types
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -44,6 +47,63 @@ def test_reads_primary_playlist_languages_and_rejects_truncation():
     assert disc.read_playlist(data) == [("00213", 1200, {"zho"})]
     with pytest.raises(ValueError):
         disc.read_playlist(data[:-1])
+
+
+def test_index_reuses_one_connection_but_commits_before_requesting_the_next_path(tmp_path, monkeypatch):
+    studio = Studio(tmp_path, {}, None)
+    movie, manual = tmp_path / "movie.mkv", tmp_path / "manual.strm"
+    movie.touch()
+    manual.touch()
+    opened = []
+    connect = sqlite3.connect
+
+    def tracked(*args, **kwargs):
+        opened.append(connect(*args, **kwargs))
+        return opened[-1]
+
+    with closing(connect(studio.root / "studio.sqlite", timeout=0)) as reader:
+        monkeypatch.setattr(sqlite3, "connect", tracked)
+        with studio.index_writer():
+            pass
+        assert not opened
+        with studio.index_writer() as register:
+            register("relative.mkv")
+            register(tmp_path / "missing.mkv")
+        assert not opened
+        with pytest.raises(OSError, match="mount unavailable"), studio.index_writer() as register:
+            register(tmp_path / "unavailable.mkv")
+            assert not opened
+            register(movie, {"title": "first", "added": "2026-01-01"})
+            assert reader.execute("SELECT count(*) FROM target").fetchone()[0] == 1
+            with reader:
+                reader.execute("UPDATE target SET edited=1,meta=json_set(meta,'$.title','edited')")
+            register(tmp_path / "offline.mkv")
+            register(movie, {"title": "second", "added": "2026-02-01"})
+            register(manual)
+            raise OSError("mount unavailable")
+        rows = reader.execute("SELECT path,meta FROM target ORDER BY rowid").fetchall()
+        assert [p for p, _ in rows] == [str(movie), str(manual)]
+        assert json.loads(rows[0][1]) == {"title": "edited", "added": "2026-02-01"}
+        assert len(opened) == 1
+        with pytest.raises(sqlite3.ProgrammingError):
+            opened[0].execute("SELECT 1")
+
+
+def test_index_db_error_preserves_previous_rows_and_stops_before_next_file(tmp_path):
+    studio = Studio(tmp_path, {}, None)
+    first, conflicting, last = [tmp_path / name for name in ("a.mkv", "b.mkv", "c.mkv")]
+    for path in (first, conflicting, last):
+        path.touch()
+    with studio.db() as conn:
+        conn.execute("INSERT INTO target(id,path,meta) VALUES ('legacy',?,'{}')", (str(conflicting),))
+
+    with pytest.raises(sqlite3.IntegrityError), studio.index_writer() as register:
+        for path in (first, conflicting, last):
+            register(path)
+    with studio.db() as conn:
+        assert [row["path"] for row in conn.execute("SELECT path FROM target ORDER BY rowid")] == [
+            str(conflicting), str(first)
+        ]
 
 
 def test_combines_recent_task_and_emby_with_one_search_result(tmp_path):
