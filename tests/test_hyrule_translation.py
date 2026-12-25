@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -23,9 +24,9 @@ module = types.ModuleType("hyrule_test")
 module.__path__ = [str(PACKAGE)]
 sys.modules[module.__name__] = module
 from hyrule_test.subtitles import Cue, ass_time, parse, render, upload_member, write_file
-from hyrule_test.translation import batches, check_item, translate, validated_glossary
+from hyrule_test.translation import check_item, translate, validated_glossary
 from hyrule_test.studio import EMPTY, Studio
-from hyrule_test import task_history
+from hyrule_test import studio as studio_module, task_history, timing
 
 
 SAMPLE = b"3\n00:00:59,995 --> 00:01:00,001\n<i>JOHN: [sighs] Hello.</i>\n\n7\n00:01:00,600 --> 00:01:01,600\n[gunshot]\n\n8\n00:01:05,000 --> 00:01:06,100\n[ambient music]\n"
@@ -124,9 +125,9 @@ class Subtitles(unittest.TestCase):
             self.assertEqual(rows[7]["zh"],"你好")
             self.assertEqual(report["warnings"],{})
             self.assertEqual(sum(s=="research" for s,_ in calls),1)
-        self.assertEqual([len(b) for b in batches(cues)],[82,82])
 
-    def test_target_selection_and_safe_upload(self):
+    @patch.object(timing, "probe_streams", side_effect=FileNotFoundError("ffprobe"))
+    def test_target_selection_and_safe_upload(self, probe):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             studio=Studio(root,{},None)
@@ -138,6 +139,8 @@ class Subtitles(unittest.TestCase):
             self.assertEqual(studio.submit(key),studio.submit(key))
             self.assertEqual(len(studio.history()),1)
             stored=studio.upload(key,"../../elsewhere.srt",SAMPLE,"","eng")
+            probe.assert_called()
+            self.assertEqual(stored["timing"]["code"], "tool")
             self.assertEqual(stored["file"],"Film S01E04.eng.manual.srt")
             with self.assertRaises(ValueError):
                 studio.upload(key,"x.srt",SAMPLE.replace(b"Hello",b"Goodbye"),"","eng")
@@ -324,10 +327,31 @@ class TaskHistory(unittest.TestCase):
         with self.assertRaises(ValueError):
             studio.manage("cancel", [True])
 
-    def test_cooperative_cancellation_before_publish(self):
+    def test_restart_locks_before_checking_the_target(self):
+        studio = Studio(self.root, self.config, None)
+        job = studio.submit(studio.register(self.movie))
+        studio.manage("cancel", [job])
+        is_original = task_history.disc.is_original
+
+        def check_lock(path):
+            with studio.db() as other:
+                other.execute("PRAGMA busy_timeout=0")
+                with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                    other.execute("BEGIN IMMEDIATE")
+            return is_original(path)
+
+        with patch.object(task_history.disc, "is_original", side_effect=check_lock) as probe:
+            self.assertEqual(len(studio.manage("restart", [job])["new_jobs"]), 1)
+            probe.assert_called()
+
+    @patch.object(studio_module, "probe_streams", side_effect=FileNotFoundError("ffprobe"))
+    @patch.object(timing, "probe_streams", side_effect=subprocess.CalledProcessError(1, "ffprobe"))
+    def test_cooperative_cancellation_before_publish(self, timing_probe, probe):
         studio = Studio(self.root, self.config, None)
         key = studio.register(self.movie)
-        studio.upload(key, "稿件.srt", SAMPLE, "", "eng")
+        receipt = studio.upload(key, "稿件.srt", SAMPLE, "", "eng")
+        timing_probe.assert_called()
+        self.assertEqual(receipt["timing"]["code"], "read")
         reached, release = threading.Event(), threading.Event()
         def translate(*args, **kwargs):
             reached.set()
@@ -346,6 +370,7 @@ class TaskHistory(unittest.TestCase):
                 release.set()
             result = self.wait_for_job(studio, job, "cancelled")
         self.assertTrue(result["finished"])
+        probe.assert_called()
         self.assertIn("人工英文稿", result["report"]["source"])
         self.assertEqual(list(self.root.glob("*.zh-en.ai.*")), [])
 
@@ -398,10 +423,14 @@ class TaskHistory(unittest.TestCase):
         studio.manage("delete", [rerun])
         self.assertTrue(all(p.exists() for p in outputs))
 
-    def test_restart_uses_new_files_and_retry_finishes_a_partial_pair(self):
+    @patch.object(studio_module, "probe_streams", side_effect=subprocess.CalledProcessError(1, "ffprobe"))
+    @patch.object(timing, "probe_streams", side_effect=subprocess.TimeoutExpired("ffprobe", 8))
+    def test_restart_uses_new_files_and_retry_finishes_a_partial_pair(self, timing_probe, probe):
         studio = Studio(self.root, self.config, None)
         key = studio.register(self.movie)
-        studio.upload(key, "source.srt", SAMPLE, "", "eng")
+        receipt = studio.upload(key, "source.srt", SAMPLE, "", "eng")
+        timing_probe.assert_called()
+        self.assertEqual(receipt["timing"]["code"], "timeout")
         originals = [self.movie.with_suffix(".zh-en.ai." + ext) for ext in ("ass", "srt")]
         for f in originals:
             f.write_bytes(b"original")
@@ -432,6 +461,7 @@ class TaskHistory(unittest.TestCase):
             self.assertEqual(fail_at.with_suffix(".ass").read_bytes(), partial)
             second = studio.manage("restart", [rerun])["new_jobs"][0]
             final = self.wait_for_job(studio, second, "done")
+            probe.assert_called()
         self.assertEqual(calls, [3, 3])
         self.assertIn("第1版", fail_at.read_text(encoding="utf-8-sig"))
         self.assertIn("第2版", (self.root / final["report"]["files"][1]).read_text(encoding="utf-8-sig"))

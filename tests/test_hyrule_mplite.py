@@ -2,6 +2,7 @@ import sys
 import threading
 import types
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -11,7 +12,7 @@ module = types.ModuleType("hyrule_mplite_test")
 module.__path__ = [str(Path(__file__).resolve().parents[1] / "plugins.v3" / "subtitlemanualupload")]
 sys.modules[module.__name__] = module
 from hyrule_mplite_test.mplite import MPLite, config_update
-from hyrule_mplite_test import inventory
+from hyrule_mplite_test import inventory, timing
 from hyrule_mplite_test.studio import EMPTY, Studio
 
 
@@ -70,7 +71,10 @@ def test_native_client_search_status_subhd_and_actions(tmp_path):
     item = draft["items"][0]
     with pytest.raises(HTTPException):
         mobile.apply_upload({"session_id": draft["session_id"], "items": [{**item, "target_id": "0" * 64}]})
-    written = mobile.apply_upload({"session_id": draft["session_id"], "items": [item]})["written"][0]
+    with patch.object(timing, "probe_streams", side_effect=FileNotFoundError("ffprobe")) as probe:
+        written = mobile.apply_upload({"session_id": draft["session_id"], "items": [item]})["written"][0]
+    probe.assert_called()
+    assert written["timing"]["code"] == "tool"
     assert written["filename"] == movie.with_suffix(".zh-Hans.manual.srt").name
     assert movie.with_suffix(".zh-Hans.manual.srt").read_bytes() == original
     with pytest.raises(HTTPException):
