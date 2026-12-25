@@ -35,23 +35,32 @@ def refresh(entrypoint, tmp_path, monkeypatch):
     plugin._studio = entrypoint.Studio(tmp_path, entrypoint.DEFAULT.copy(), None)
     plugin.get_data = lambda *args, **kwargs: {}
     page, session = Mock(return_value=[]), Stub(close=Mock())
+    monkeypatch.setattr(entrypoint, "logger", Mock())
     monkeypatch.setattr(entrypoint, "SessionFactory", lambda: session)
     monkeypatch.setattr(entrypoint, "TransferHistory", Stub(list_by_page=page))
     monkeypatch.setattr(entrypoint, "threading", Stub(Thread=lambda *, target, **kw: Stub(start=target)))
     return entrypoint, plugin, session, page
 
 
-@pytest.mark.parametrize("read_error", [None, OSError("missing page")])
+@pytest.fixture
+def waiting(refresh):
+    module, _, _, _ = refresh
+    tasks = []
+    module.threading.Thread = lambda *, target, **kw: Stub(start=lambda: tasks.append(target))
+    return tasks
+
+
+@pytest.mark.parametrize("read_error", [None, OSError("missing page"), StopIteration()])
 def test_session_close_failure_allows_a_new_refresh(refresh, read_error):
     module, plugin, session, page = refresh
-    module.logger.warning.reset_mock()
     page.side_effect = read_error
     session.close.side_effect = ValueError("close failed")
     plugin.refresh()
     assert not plugin._indexing and not plugin._index_lock.locked()
-    assert plugin._index_error == ("索引读取失败：OSError" if read_error else "")
+    reason = type(read_error).__name__ if read_error else ""
+    assert plugin._index_error == ("索引读取失败：" + reason if reason else "")
     assert page.call_args.kwargs["db"] is session
-    expected = ["OSError", "ValueError"] if read_error else ["ValueError"]
+    expected = [reason, "ValueError"] if reason else ["ValueError"]
     assert [call.args[1] for call in module.logger.warning.call_args_list] == expected
     session.close.side_effect = page.side_effect = None
     plugin.refresh()
@@ -62,7 +71,7 @@ def test_session_close_failure_allows_a_new_refresh(refresh, read_error):
 @pytest.mark.parametrize("method", ["refresh", "inventory_scan"])
 @pytest.mark.parametrize("construct", [True, False])
 def test_failed_start_does_not_keep_worker_busy(refresh, method, construct, monkeypatch):
-    module, plugin, session, page = refresh
+    module, plugin, _, page = refresh
     retry = getattr(plugin, method)
     launch = module.threading.Thread
     error = RuntimeError("no worker")
@@ -81,10 +90,8 @@ def test_failed_start_does_not_keep_worker_busy(refresh, method, construct, monk
 
 
 @pytest.mark.parametrize("fail_history", [False, True])
-def test_live_refresh_owns_only_its_original_lock(refresh, fail_history):
+def test_live_refresh_owns_only_its_original_lock(refresh, waiting, fail_history):
     module, plugin, session, page = refresh
-    waiting = []
-    module.threading.Thread = lambda *, target, **kwargs: Stub(start=lambda: waiting.append(target))
     plugin.refresh()
     plugin.refresh()
     assert len(waiting) == 1 and plugin._indexing
@@ -104,10 +111,14 @@ def test_live_refresh_owns_only_its_original_lock(refresh, fail_history):
     plugin._index_lock.release()
 
 
-def test_inventory_save_does_not_publish_to_a_replacement(refresh, monkeypatch):
-    module, plugin, session, page = refresh
+@pytest.mark.parametrize("replace", [True, False])
+def test_late_inventory_save_cannot_publish_after_stop_or_reload(refresh, monkeypatch, replace):
+    module, plugin, _, _ = refresh
 
     def replace_studio(*args):
+        if not replace:
+            plugin._studio.stop.set()
+            return
         plugin._studio = object()
         plugin._inventory_progress = "new scan"
         plugin._inventory_snapshot = {"new": True}
@@ -116,21 +127,19 @@ def test_inventory_save_does_not_publish_to_a_replacement(refresh, monkeypatch):
     monkeypatch.setattr(module.inventory, "scan", Mock(return_value={"old": True}))
     monkeypatch.setattr(module, "save_json", replace_studio)
     plugin.inventory_scan()
-    assert plugin._inventory_progress == "new scan"
-    assert plugin._inventory_snapshot == {"new": True}
-
+    assert plugin._inventory_progress == ("new scan" if replace else "")
+    assert plugin._inventory_snapshot == ({"new": True} if replace else {})
 
 
 def test_no_session_does_not_trigger_a_close_failure(refresh):
     module, plugin, _, page = refresh
-    module.logger.warning.reset_mock()
     module.SessionFactory = None
     plugin.refresh()
     assert page.call_args.kwargs["db"] is None
     assert not plugin._index_error and not module.logger.warning.called
 
 
-def test_reset_precedes_unlock_when_reporting_a_failure_raises(refresh, monkeypatch):
+def test_reset_precedes_unlock_when_reporting_a_failure_raises(refresh, waiting, monkeypatch):
     module, plugin, session, _ = refresh
     lock, busy = plugin._index_lock, []
 
@@ -142,18 +151,18 @@ def test_reset_precedes_unlock_when_reporting_a_failure_raises(refresh, monkeypa
     session.close.side_effect = OSError("close failed")
     error = RuntimeError("cannot log")
     monkeypatch.setattr(module, "logger", Stub(warning=Mock(side_effect=error)))
+    plugin.refresh()
     with pytest.raises(RuntimeError) as failure:
-        plugin.refresh()
+        waiting.pop()()
     assert failure.value is error and busy == [False] and not lock.locked()
 
 
 @pytest.mark.parametrize("mode", ["error", "success", "stopped", "replaced"])
-def test_inventory_worker_releases_only_its_own_lock(refresh, monkeypatch, mode):
+def test_inventory_worker_releases_only_its_own_lock(refresh, waiting, monkeypatch, mode):
     module, plugin, _, _ = refresh
-    waiting, saved = [], []
+    saved = []
     old_lock, old_studio = plugin._inventory_lock, plugin._studio
     snapshot = {"items": ["synthetic"]}
-    module.threading.Thread = lambda *, target, **kw: Stub(start=lambda: waiting.append(target))
     monkeypatch.setattr(module, "save_json", lambda path, data: saved.append(data))
     monkeypatch.setattr(module.inventory, "configured_servers", lambda: [])
 
@@ -185,3 +194,31 @@ def test_inventory_worker_releases_only_its_own_lock(refresh, monkeypatch, mode)
         assert plugin._inventory_progress == ""
         assert plugin._inventory_error == ("expected fixture error" if mode == "error" else "")
         assert plugin._inventory_snapshot == (snapshot if mode == "success" else {})
+
+
+@pytest.mark.parametrize("method", ["refresh", "inventory_scan"])
+@pytest.mark.parametrize("timing", ["before_lock", "during_acquire"])
+def test_reload_cannot_leave_the_replacement_busy(refresh, waiting, method, timing):
+    _, plugin, _, _ = refresh
+    field = "_index_lock" if method == "refresh" else "_inventory_lock"
+    original, lock = plugin._studio, getattr(plugin, field)
+    replacement = Mock(wraps=threading.Lock())
+
+    def switch():
+        plugin._studio = object()
+        setattr(plugin, field, replacement)
+
+    def acquire(*args, **kwargs):
+        acquired = lock.acquire(*args, **kwargs)
+        switch()
+        return acquired
+
+    if timing == "before_lock":
+        switch()
+        plugin._active = lambda: original
+    else:
+        setattr(plugin, field, Stub(acquire=acquire, release=lock.release))
+    getattr(plugin, method)()
+    replacement.acquire.assert_not_called()
+    assert not waiting and not lock.locked() and not replacement.locked()
+    assert not plugin._indexing and not plugin._inventory_progress
