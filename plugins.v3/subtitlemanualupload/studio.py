@@ -87,17 +87,22 @@ class Studio:
             connection.close()
 
     def register(self, path, meta=None):
-        return self._register(path, meta, None)
+        return self._register(path, meta, self.db)
 
     def register_index(self, entries):
         with ExitStack() as stack:
             conn = None
-            for path, meta in entries:
+
+            def index_db():
+                nonlocal conn
                 if conn is None:
                     conn = stack.enter_context(self.db())
-                self._register(path, meta, conn)
+                return conn
 
-    def _register(self, path, meta, index_db):
+            for path, meta in entries:
+                self._register(path, meta, index_db)
+
+    def _register(self, path, meta, open_db):
         path = Path(path)
         if not path.is_absolute():
             return None
@@ -110,7 +115,7 @@ class Studio:
         path = path.absolute()
         key = digest(os.path.normcase(str(path)))
         # Commit each row before scanning another path, even when reusing the index connection.
-        with (index_db if index_db is not None else self.db()) as conn:
+        with open_db() as conn:
             if meta is None:
                 conn.execute("INSERT INTO target(id,path,meta) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET listed=1 WHERE target.listed=0",
                              (key, str(path), json.dumps(metadata(path))))

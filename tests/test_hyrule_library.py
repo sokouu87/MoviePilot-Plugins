@@ -62,6 +62,8 @@ def test_index_reuses_one_connection_but_commits_before_requesting_the_next_path
         return opened[-1]
 
     def files(observer):
+        yield tmp_path / "unavailable.mkv", None
+        assert not opened
         yield movie, {"title": "first", "added": "2026-01-01"}
         assert observer.execute("SELECT count(*) FROM target").fetchone()[0] == 1
         with observer:
@@ -74,6 +76,8 @@ def test_index_reuses_one_connection_but_commits_before_requesting_the_next_path
     with closing(connect(studio.root / "studio.sqlite", timeout=0)) as reader:
         monkeypatch.setattr(sqlite3, "connect", tracked)
         studio.register_index(iter(()))
+        assert not opened
+        studio.register_index([("relative.mkv", None), (tmp_path / "missing.mkv", None)])
         assert not opened
         with pytest.raises(OSError, match="mount unavailable"):
             studio.register_index(files(reader))
