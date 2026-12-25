@@ -167,17 +167,7 @@ class SubtitleManualUpload(_PluginBase):
         self._index_error = ""
 
         def index():
-            session = None
-            try:
-                try:
-                    old = self.get_data("tasks", plugin_id="AutoSubv3")
-                    with studio.db() as db:
-                        task_history.import_finished(db, old)
-                    self._history_error = ""
-                except Exception as exc:
-                    self._history_error = "旧联动任务记录暂时无法读取"
-                    logger.warning("[海拉鲁 AI 字幕] 旧任务读取失败：%s", type(exc).__name__)
-                session = SessionFactory() if SessionFactory else None
+            def entries():
                 page, previous = 1, None
                 indexed = set()
                 while not studio.stop.is_set():
@@ -205,7 +195,7 @@ class SubtitleManualUpload(_PluginBase):
                             else:
                                 meta = metadata(path, title=r.title, year=r.year, season=r.seasons,
                                                 episode=r.episodes, series_id=series_identity(r))
-                            studio.register(path, {**meta, "added": library.timestamp(r.date)})
+                            yield path, {**meta, "added": library.timestamp(r.date)}
                     if len(rows) < 250:
                         break
                     page += 1
@@ -219,7 +209,20 @@ class SubtitleManualUpload(_PluginBase):
                         path = disc.parent(file) or file
                         if path not in indexed:
                             indexed.add(path)
-                            studio.register(path)
+                            yield path, None
+
+            session = None
+            try:
+                try:
+                    old = self.get_data("tasks", plugin_id="AutoSubv3")
+                    with studio.db() as db:
+                        task_history.import_finished(db, old)
+                    self._history_error = ""
+                except Exception as exc:
+                    self._history_error = "旧联动任务记录暂时无法读取"
+                    logger.warning("[海拉鲁 AI 字幕] 旧任务读取失败：%s", type(exc).__name__)
+                session = SessionFactory() if SessionFactory else None
+                studio.register_index(entries())
             except Exception as exc:
                 if self._studio is studio:
                     self._index_error = f"索引读取失败：{type(exc).__name__}"

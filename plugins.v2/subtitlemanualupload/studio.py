@@ -6,7 +6,7 @@ import re
 import sqlite3
 import subprocess
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from time import monotonic
 from urllib.parse import quote
@@ -87,6 +87,17 @@ class Studio:
             connection.close()
 
     def register(self, path, meta=None):
+        return self._register(path, meta, None)
+
+    def register_index(self, entries):
+        with ExitStack() as stack:
+            conn = None
+            for path, meta in entries:
+                if conn is None:
+                    conn = stack.enter_context(self.db())
+                self._register(path, meta, conn)
+
+    def _register(self, path, meta, index_db):
         path = Path(path)
         if not path.is_absolute():
             return None
@@ -98,7 +109,8 @@ class Studio:
             meta = {**(meta or metadata(path, title=name, year=year)), "disc_folder": True}
         path = path.absolute()
         key = digest(os.path.normcase(str(path)))
-        with self.db() as conn:
+        # Commit each row before scanning another path, even when reusing the index connection.
+        with (index_db if index_db is not None else self.db()) as conn:
             if meta is None:
                 conn.execute("INSERT INTO target(id,path,meta) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET listed=1 WHERE target.listed=0",
                              (key, str(path), json.dumps(metadata(path))))
