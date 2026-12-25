@@ -78,7 +78,7 @@ class MPLite:
     def search(self, keyword: str = "", media_type: str = "all", page: int = 1, page_size: int = 20):
         page, size = max(1, page), min(50, max(1, page_size))
         offset = (page - 1) * size
-        result = self.plugin.library_page(keyword, offset=offset, kind=KINDS.get(media_type, "all"))
+        result = self.plugin._library_page(keyword, offset=offset, kind=KINDS.get(media_type, "all"), metadata_only=True)
         return {"medias": [media(row) for row in result["rows"][:size]], "page": page, "total": result["matches"],
                 "has_more": offset + size < result["matches"]}
 
@@ -93,7 +93,8 @@ class MPLite:
     def match_history(self, keyword: str = "", media_type: str = "all", page: int = 1, page_size: int = 20):
         page, size = max(1, page), min(50, max(1, page_size))
         offset = (page - 1) * size
-        result = self.plugin.library_page(keyword, state="done", offset=offset, kind=KINDS.get(media_type, "all"))
+        result = self.plugin._library_page(keyword, state="done", offset=offset, kind=KINDS.get(media_type, "all"),
+                                           metadata_only=True)
         rows = [{**media(row), **job_view(row["task"], row["id"])} for row in result["rows"][:size]]
         return {"items": rows, "page": page, "total": result["matches"], "has_more": offset + size < result["matches"]}
 

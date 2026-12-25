@@ -361,6 +361,9 @@ class SubtitleManualUpload(_PluginBase):
         return {"ok": True}
 
     def library_page(self, q: str = "", state: str = "all", order: str = "desc", offset: int = 0, kind: str = "all"):
+        return self._library_page(q, state, order, offset, kind)
+
+    def _library_page(self, q, state="all", order="desc", offset=0, kind="all", *, metadata_only=False):
         studio = self._active()
         snapshot = self._inventory_snapshot
         if snapshot.get("mapping") != studio.config["emby_directory_map"]:
@@ -368,7 +371,7 @@ class SubtitleManualUpload(_PluginBase):
         if ("catalog" not in snapshot or snapshot.get("catalog_version") != inventory.CATALOG_VERSION) and not self._inventory_error:
             self.inventory_scan()
         with studio.db() as conn:
-            result = self._check(library.page, conn, snapshot, q[:240], state, order, max(0, offset), kind)
+            result = self._check(library.page, conn, snapshot, q[:240], state, order, max(0, offset), kind, metadata_only)
         return {**result, "scanning": self._inventory_lock.locked(), "progress": self._inventory_progress,
                 "error": self._inventory_error, "history_error": self._history_error, "configured": bool(studio.key),
                 "model": studio.config["model"], "effort": studio.config["effort"]}
