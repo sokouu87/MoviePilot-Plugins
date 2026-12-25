@@ -7,7 +7,11 @@ from time import monotonic
 
 from .media import CHINESE_LABEL, ENGLISH, ENGLISH_TITLE, JAPANESE, JAPANESE_LABEL, extract_track, language, probe_streams, text_tracks
 from .subtitles import TIME, ass_time, decode, parse, srt_time
-from .tongwen import traditional_to_simplified
+from .tongwen import simplify_pairs
+
+NON_JAPANESE = re.compile(r"[^\u3040-\u30ff\u3400-\u9fff]")
+NON_CHINESE = re.compile(r"[^\u3400-\u9fff]")
+ENGLISH_WORD = re.compile(r"[a-z0-9]+")
 
 REASONS = {
     "disabled": ("skipped", "自动调轴已关闭"),
@@ -35,17 +39,18 @@ def result(code, **details):
 
 def unique_dialogue(cues, chinese, *, japanese=False):
     unique = {}
-    for cue in cues:
-        if cue.end <= cue.start:
-            continue
+    pairs = ((cue, cue.en) for cue in cues if cue.end > cue.start)
+    if chinese and not japanese:
+        pairs = simplify_pairs(pairs)
+    for cue, dialogue in pairs:
         if japanese:
-            text = re.sub(r"[^\u3040-\u30ff\u3400-\u9fff]", "", cue.for_language("ja").en)
+            text = NON_JAPANESE.sub("", cue.for_language("ja").en)
             eligible = len(text) >= 8
         elif chinese:
-            text = re.sub(r"[^\u3400-\u9fff]", "", traditional_to_simplified(cue.en))
+            text = NON_CHINESE.sub("", dialogue)
             eligible = len(text) >= 8
         else:
-            words = re.findall(r"[a-z0-9]+", cue.en.casefold())
+            words = ENGLISH_WORD.findall(dialogue.casefold())
             text = " ".join(words)
             eligible = len(words) >= 5
         if eligible:
