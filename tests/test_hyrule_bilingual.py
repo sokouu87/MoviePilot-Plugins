@@ -78,6 +78,12 @@ def test_sdh_sound_cues_and_timing_jitter_do_not_outrank_plain_dialogue(tmp_path
     assert media.english_subtitles(movie, [])[1].endswith(".eng.sdh.srt")
 
 
+def test_dialogue_tolerance_includes_300_ms_on_both_sides():
+    for middle, added in [(699, 100), (700, 0), (1700, 0), (1701, 100)]:
+        line = cue(1, middle - 50, middle + 50, "Hello")
+        assert media.additional_dialogue([line], [(1000, 1400)]) == added
+
+
 def test_prefers_simplified_and_ignores_limited_tracks():
     def track(index, title, **flags):
         return {"codec_type": "subtitle", "codec_name": "subrip", "index": index,
