@@ -49,6 +49,8 @@ def test_native_client_search_status_subhd_and_actions(tmp_path):
             matches = [row] if not query or title.casefold() == query.casefold() else []
             return {"rows": matches, "matches": len(matches)}
 
+        _library_page = library_page
+
         @staticmethod
         def library_target(body):
             assert body["id"] == key
@@ -147,3 +149,52 @@ def test_select_emby_english_for_exact_target_and_reuse_on_rerun(tmp_path, monke
     restarted = int(mobile.ai_submit({"target_ids": [key], "find_english": True})["tasks"][0]["id"])
     assert restarted != job_id and studio.has_online_source(restarted)
     assert len(requests) == 2
+
+
+def test_mobile_lists_do_not_probe_mounts_but_target_selection_does(tmp_path, monkeypatch):
+    from hyrule_mplite_test import library
+
+    studio = Studio(tmp_path, {}, None)
+    path = tmp_path / "Film.mkv"
+    path.touch()
+    key = studio.register(path, {"title": "Film"})
+    job = studio.submit(key)
+    with studio.db() as conn:
+        conn.execute("UPDATE job SET state='done' WHERE id=?", (job,))
+        catalog = library.merge(conn, {})
+    catalog[key]["root"] = str(tmp_path)
+    calls = []
+
+    def offline(path, root):
+        calls.append(path)
+        return False
+
+    monkeypatch.setattr(library, "mounted", offline)
+
+    class Plugin:
+        def _library_page(self, query, state="all", offset=0, kind="all", **kwargs):
+            with studio.db() as conn:
+                return library.page(conn, {"catalog": catalog}, query, state, "desc", offset, kind, **kwargs)
+
+        library_page = _library_page
+
+    mobile = MPLite(Plugin())
+    assert mobile.search("Film")["medias"][0]["title"] == "Film"
+    assert mobile.match_history("Film")["items"][0]["target_id"] == key
+    assert not calls
+    assert mobile.targets("movie", "Film")["targets"][0]["writable"] is False
+    assert calls == [path]
+
+    # 本地入库的记录可能没有挂载根目录。列表也不应直接 stat 片源。
+    catalog[key]["root"] = ""
+    is_file = Path.is_file
+
+    def permission_error(candidate):
+        if candidate == path:
+            raise PermissionError("fixture unavailable")
+        return is_file(candidate)
+
+    monkeypatch.setattr(Path, "is_file", permission_error)
+    assert mobile.search("Film")["total"] == mobile.match_history("Film")["total"] == 1
+    with pytest.raises(PermissionError):
+        mobile.targets("movie", "Film")

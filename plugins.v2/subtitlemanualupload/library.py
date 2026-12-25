@@ -239,7 +239,7 @@ def _page_rows(conn, snapshot, query, state, order, offset, kind):
     return selected, counted, len(found)
 
 
-def page(conn, snapshot, query, state, order, offset, kind="all"):
+def page(conn, snapshot, query, state, order, offset, kind="all", metadata_only=False):
     if state not in FILTERS or order not in ("asc", "desc") or kind not in ("all", "Movie", "Episode"):
         raise ValueError("筛选或排序无效")
     # 筛选和任务详情要来自同一快照。访问挂载目录前结束这里开启的读事务。
@@ -251,6 +251,10 @@ def page(conn, snapshot, query, state, order, offset, kind="all"):
     finally:
         if own_transaction:
             conn.rollback()
+    if metadata_only:
+        # 移动端搜索与历史只需要片名和任务。选定片源时仍走下面的文件检查。
+        return {"rows": [{k: row[k] for k in ("id", "title", "kind", "task")} for row in selected],
+                "matches": matches}
     visible = []
     for row in selected:
         path = Path(row["path"]) if row["path"] else None
