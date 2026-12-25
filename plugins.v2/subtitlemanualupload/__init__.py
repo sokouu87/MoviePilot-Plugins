@@ -2,6 +2,7 @@
 import json
 import threading
 import zipfile
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +30,23 @@ from . import disc, inventory, library, task_history
 DEFAULT = {"enabled": False, "auto_translate": True, "auto_sync": True, "show_sidebar_nav": True, "model": MODEL, "effort": "medium",
            "whisper": "", "bridge_key": "", "banned": DEFAULT_BANNED, "manual_dirs": "", "emby_directory_map": ""}
 MAX_UPLOAD = 24 * 1024 * 1024
+
+
+def _start_locked_worker(name, work, lock, reset):
+    # Reset the busy state before another worker can acquire this lock.
+    cleanup = ExitStack()
+    cleanup.callback(lock.release)
+    cleanup.callback(reset)
+
+    def run():
+        with cleanup:
+            work()
+
+    try:
+        threading.Thread(target=run, name=name, daemon=True).start()
+    except Exception:
+        cleanup.close()
+        raise
 
 
 def field(obj, name, default=None):
@@ -173,9 +191,11 @@ class SubtitleManualUpload(_PluginBase):
                     old = self.get_data("tasks", plugin_id="AutoSubv3")
                     with studio.db() as db:
                         task_history.import_finished(db, old)
-                    self._history_error = ""
+                    if self._studio is studio:
+                        self._history_error = ""
                 except Exception as exc:
-                    self._history_error = "旧联动任务记录暂时无法读取"
+                    if self._studio is studio:
+                        self._history_error = "旧联动任务记录暂时无法读取"
                     logger.warning("[海拉鲁 AI 字幕] 旧任务读取失败：%s", type(exc).__name__)
                 session = SessionFactory() if SessionFactory else None
                 page, previous = 1, None
@@ -226,11 +246,16 @@ class SubtitleManualUpload(_PluginBase):
                 logger.warning("[海拉鲁 AI 字幕] 整理历史读取失败：%s", type(exc).__name__)
             finally:
                 if session is not None:
-                    session.close()
-                if self._studio is studio:
-                    self._indexing = False
-                lock.release()
-        threading.Thread(target=index, name="hyrule-media-index", daemon=True).start()
+                    try:
+                        session.close()
+                    except Exception as exc:
+                        logger.warning("[海拉鲁 AI 字幕] 索引会话关闭失败：%s", type(exc).__name__)
+
+        def reset():
+            if self._studio is studio:
+                self._indexing = False
+
+        _start_locked_worker("hyrule-media-index", index, lock, reset)
 
     @eventmanager.register(EventType.TransferComplete)
     def on_transfer(self, event):
@@ -343,7 +368,8 @@ class SubtitleManualUpload(_PluginBase):
                                           studio.config["emby_directory_map"])
                 if snapshot is not None and self._studio is studio and not studio.stop.is_set():
                     save_json(studio.root / "subtitle_inventory.json", snapshot)
-                    self._inventory_snapshot = snapshot
+                    if self._studio is studio and not studio.stop.is_set():
+                        self._inventory_snapshot = snapshot
             except Exception as exc:
                 if self._studio is studio:
                     if isinstance(exc, httpx.HTTPStatusError):
@@ -353,11 +379,8 @@ class SubtitleManualUpload(_PluginBase):
                     else:
                         self._inventory_error = "读取片库失败，请检查 Emby 连接后重试"
                 logger.warning("[海拉鲁 AI 字幕] 片库清点失败：%s", type(exc).__name__)
-            finally:
-                progress("")
-                lock.release()
 
-        threading.Thread(target=work, name="hyrule-subtitle-inventory", daemon=True).start()
+        _start_locked_worker("hyrule-subtitle-inventory", work, lock, lambda: progress(""))
         return {"ok": True}
 
     def library_page(self, q: str = "", state: str = "all", order: str = "desc", offset: int = 0, kind: str = "all"):
