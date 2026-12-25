@@ -242,6 +242,36 @@ class TaskHistory(unittest.TestCase):
             time.sleep(.02)
         self.fail(str(row))
 
+    def test_idle_worker_rechecks_the_queue_in_job_order_after_an_external_submit(self):
+        studio = Studio(self.root, self.config, None)
+        other = Studio(self.root, self.config, None)
+        waits, claimed = [], []
+
+        def wake(timeout):
+            waits.append(timeout)
+            if len(waits) == 1:
+                # A separate instance cannot signal this worker's Event. Target order is reversed.
+                with other.db() as db:
+                    for key in ("z", "a"):
+                        db.execute("INSERT INTO target(id,path,meta) VALUES(?,?,'{}')", (key, key))
+                        db.execute("INSERT INTO job(target,state) VALUES(?,'queued')", (key,))
+            else:
+                studio.close()
+            return False
+
+        def run(job):
+            claimed.append(job["target"])
+            if len(claimed) > 2:
+                studio.close()
+            return "done", "", None
+
+        with patch.object(studio.wake, "wait", wake), patch.object(studio, "run_job", run):
+            studio.consume()
+        self.assertEqual(waits, [5, 5])
+        self.assertEqual(claimed, ["z", "a"])
+        with studio.db() as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT state FROM job")], ["done", "done"])
+
     def test_20_upgrade_preserves_rows_and_only_recovers_the_recorded_export_time(self):
         directory = self.root / "ai_studio"
         artifact = directory / "jobs" / "1" / "export.json"
