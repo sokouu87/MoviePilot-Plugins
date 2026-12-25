@@ -6,7 +6,7 @@ import re
 from dataclasses import replace
 
 from .subtitles import EFFECT, KANA, TAG, save_json
-from .tongwen import traditional_to_simplified
+from .tongwen import simplify_pairs
 from .translation import STRING, INT, array, batches, obj, read_state
 
 ENGLISH_BATCH = obj(items=array(obj(id=INT, en=STRING)))
@@ -42,8 +42,10 @@ def align_english(chinese, english):
 
 
 
-def _dedupe_overlapping_texts(pairs):
-    """去除 Viu 等双层 ASS（Main + ScreenTop）在重叠时间内的完全重复中文行。"""
+def _dedupe_overlapping_texts(pairs, script):
+    """先统一繁简，再去除双层 ASS（Main + ScreenTop）在重叠时间内的完全重复中文行。"""
+    if script != "hans":
+        pairs = simplify_pairs(pairs)
     result = []
     seen = {}
     for cue, text in pairs:
@@ -64,7 +66,6 @@ def _dedupe_overlapping_texts(pairs):
 
 def chinese_only(cues, script):
     """从已确认的中文轨取简中，保留原来的时间轴。"""
-    normalize = str if script == "hans" else traditional_to_simplified
     rows, items = [], {}
     for cue in cues:
         raw = "\n".join(cue.source_lines or cue.raw.splitlines())
@@ -89,8 +90,8 @@ def chinese_only(cues, script):
                     candidates.append(line)
             zh = " ".join(candidates)
         if zh:
-            rows.append((cue, normalize(zh)))
-    deduped = _dedupe_overlapping_texts(rows)
+            rows.append((cue, zh))
+    deduped = _dedupe_overlapping_texts(rows, script)
     out_rows = []
     for cue, zh in deduped:
         out_rows.append(replace(cue, raw=zh, en="", italic=False, source_language="zh", source_lines=()))
@@ -101,13 +102,12 @@ def chinese_only(cues, script):
 
 
 def combine(chinese, script, english, meta, ask, checkpoint, *, model, progress):
-    normalize = str if script == "hans" else traditional_to_simplified
     raw_pairs = []
     for cue in chinese:
         plain = " ".join(html.unescape(EFFECT.sub("", TAG.sub("", cue.raw))).split())
         if plain:
-            raw_pairs.append((cue, normalize(plain)))
-    deduped_pairs = _dedupe_overlapping_texts(raw_pairs)
+            raw_pairs.append((cue, plain))
+    deduped_pairs = _dedupe_overlapping_texts(raw_pairs, script)
     texts = {cue.id: text for cue, text in deduped_pairs}
     chinese = [cue for cue, _ in deduped_pairs]
     if not chinese:
@@ -235,14 +235,13 @@ def align_japanese(chinese, japanese, *, fuzzy_ms=400):
 
 def combine_japanese(chinese, script, japanese, meta, ask, checkpoint, *, model, progress, japanese_is_asr=False):
     """保留内封中文字幕与精准时间轴，结合日文轨或 Whisper 日语听写生成中日双语（日文在中文下方）。"""
-    normalize = str if script == "hans" else traditional_to_simplified
     raw_pairs = []
     for cue in chinese:
         plain = " ".join(html.unescape(EFFECT.sub("", TAG.sub("", cue.raw))).split())
         if not plain or FANSUB_STAFF.search(plain):
             continue
-        raw_pairs.append((cue, normalize(plain)))
-    deduped_pairs = _dedupe_overlapping_texts(raw_pairs)
+        raw_pairs.append((cue, plain))
+    deduped_pairs = _dedupe_overlapping_texts(raw_pairs, script)
     texts = {cue.id: text for cue, text in deduped_pairs}
     chinese = [cue for cue, _ in deduped_pairs]
     if not chinese:

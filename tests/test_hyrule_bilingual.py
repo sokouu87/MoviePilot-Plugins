@@ -15,6 +15,62 @@ from hyrule_bilingual_test.studio import EMPTY, Studio
 from hyrule_bilingual_test.subtitles import Cue, parse, render
 
 
+def test_simplify_pairs_matches_ordered_replacement_without_crossing_cues():
+    from hyrule_bilingual_test import tongwen
+
+    phrases, table = tongwen.dictionaries()
+    assert all("\0" not in key + value for key, value in phrases)
+    assert "\0".translate(table) == "\0" and all("\0" not in v for v in table.values())
+    lines = ["", "檔", "案", "檔案", "阿聯絡", "﹁﹂", "換\n行", "😀", "PN ", "接面"]
+    lines.extend(text for key, value in phrases for text in (key, value, key + value))
+    lines.extend(["", "含\0分隔", "檔案", ""])
+    expected = []
+    for i, text in enumerate(lines):
+        for key, value in phrases:
+            text = text.replace(key, value)
+        expected.append((i, text.translate(table)))
+    assert list(tongwen.simplify_pairs(enumerate(lines))) == expected
+    assert list(tongwen.simplify_pairs(iter(()))) == []
+
+
+def test_simplification_sees_words_created_by_an_earlier_replacement():
+    from hyrule_bilingual_test.tongwen import simplify_pairs
+
+    # 檔案 → 文件 → 文档，第二个词不在原文里。
+    lines = [""] + ["檔案"] * 100 + [""]
+    expected = [""] + ["文档"] * 100 + [""]
+    assert list(simplify_pairs(enumerate(lines))) == list(enumerate(expected))
+    assert list(simplify_pairs([(0, "")])) == [(0, "")]
+    assert list(simplify_pairs([(1, "巨量資料叢集")])) == [(1, "大数据集群")]
+    part = "a" * 33000
+    assert list(simplify_pairs([(1, part + "檔"), (2, "案" + part)])) == [
+        (1, part + "档"), (2, "案" + part)
+    ]
+    long = "x" * 65536
+    assert list(simplify_pairs([(1, "檔"), (2, long + "檔案"), (3, "案")])) == [
+        (1, "档"), (2, long + "文档"), (3, "案")
+    ]
+
+
+def test_converted_dialogue_deduplicates_overlaps_and_ignores_invalid_spans():
+    from hyrule_bilingual_test.bilingual import chinese_only
+    from hyrule_bilingual_test.timing import unique_dialogue
+
+    first = cue(1, 0, 900, "今天把這個檔案交還給我")
+    overlapping = cue(2, 50, 850, "今天把这个文档交还给我")
+    invalid = cue(3, 900, 900, overlapping.en)
+    rows, items = chinese_only([first, overlapping], "hant")
+    assert [row.id for row in rows] == [1]
+    assert items[1]["zh"] == overlapping.en
+    assert unique_dialogue(iter([first, invalid]), True) == {overlapping.en: first}
+    assert unique_dialogue([first, overlapping], True) == {}
+    assert chinese_only([first], "hans")[1][1]["zh"] == first.en
+    ja = cue(4, 1000, 1900, "明日はここで待っています")
+    assert unique_dialogue([ja], True, japanese=True) == {ja.en: ja}
+    en = cue(5, 2000, 2900, "Where did the 3 keys go?")
+    assert unique_dialogue([first, en], False) == {"where did the 3 keys go": en}
+
+
 def cue(number, start, end, text):
     return Cue(number, start, end, text, text, False)
 
@@ -103,6 +159,20 @@ def test_existing_tracks_keep_chinese_timing_and_convert_traditional(tmp_path):
     ass, srt = render(rows, items)
     assert "这是繁体中文" in ass.decode()
     assert "谢谢\nThank you." in srt.decode()
+
+
+def test_japanese_pair_reuses_the_track_after_chinese_conversion(tmp_path):
+    from hyrule_bilingual_test.bilingual import combine_japanese
+
+    zh = [cue(1, 100, 900, "這是檔案"), cue(2, 200, 800, "这是文档")]
+    ja = [cue(3, 110, 920, "これはファイルです")]
+
+    def unexpected(*args):
+        pytest.fail("对齐的已有日文无需调用模型")
+
+    rows, items, _ = combine_japanese(zh, "hant", ja, {}, unexpected, tmp_path / "cache",
+                                      model="test", progress=unexpected)
+    assert [(c.start, c.end, c.en, items[c.id]["zh"]) for c in rows] == [(100, 900, ja[0].en, "这是文档")]
 
 
 def test_only_missing_english_calls_model_and_reuses_checkpoint(tmp_path):
